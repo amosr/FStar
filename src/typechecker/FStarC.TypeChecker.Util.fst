@@ -1944,18 +1944,19 @@ let find_coercion (env:Env.env) (checked: comp) (exp_t: typ) (e:term)
     )
 )
 
-(* The [DYN] effect (ulib/FStar.DynCheck.fsti).  While checking a [DYN]
+(* The [Dyn] annotation (ulib/FStar.DynCheck.fsti). While checking a [Dyn]
    computation ([env.dyn_checks]), an obligation that normalization and
    simplification cannot discharge is not sent to the SMT solver: it is
    compiled to a boolean and checked at runtime, by [dyn_cast] for the
    refinement of an expected type and by [dyn_require] for a precondition. *)
 
 let is_dyn_comp (c:comp) : bool =
-  lid_equals (U.comp_effect_name c) C.effect_DYN_lid
+  let written = U.comp_source_effect_name c in
+  lid_equals written C.effect_Dyn_lid || lid_equals written C.effect_DYN_lid
 
-let dyn_comp (t:typ) : ML comp =
-  S.mk_Comp { effect_name = C.effect_DYN_lid; result_typ = t; flags = [];
-              source_effect_name = C.effect_DYN_lid }
+let exn_comp (t:typ) : ML comp =
+  S.mk_Comp { effect_name = C.effect_EXN_lid; result_typ = t; flags = [];
+              source_effect_name = C.effect_EXN_lid }
 
 (* Terms are elaborated with [admit] set (Core checks them afterwards), so
    triviality is decided with it unset. *)
@@ -1963,43 +1964,23 @@ let dyn_obligation_is_trivial env (phi:term) : ML bool =
   Env.is_trivial_guard_formula
     (Rel.simplify_guard ({ env with admit = false }) (Env.guard_of_guard_formula (NonTrivial phi)))
 
-(* A boolean deciding the proposition [phi], if [phi] is built from decidable
-   connectives.  The result is not typechecked. *)
+(* Recover [b] from a proposition definitionally equal to [b2t b]. *)
 let rec dyn_decide env (phi:term) : ML (option term) =
   let phi = N.normalize [Env.Beta] env phi |> U.unascribe |> U.unmeta in
-  let r = phi.pos in
   let hd, args = U.head_and_args_full phi in
   let hd = U.un_uinst hd in
-  let is (l:lident) = U.is_fvar l hd in
-  let app (l:lident) (xs:S.args) = S.mk_Tm_app (S.fvar (Ident.set_lid_range l r) None) xs r in
-  let not_ b = app C.op_Not [S.as_arg b] in
   match args with
-  | [] when is C.true_lid -> Some U.exp_true_bool
-  | [] when is C.false_lid -> Some U.exp_false_bool
-  | [(b, _)] when is C.b2t_lid -> Some b
-  | [(p, _)] when is C.squash_lid -> dyn_decide env p
-  | [(p, _)] when is C.not_lid ->
-    let? p = dyn_decide env p in
-    Some (not_ p)
-  | [(p, _); (q, _)] when is C.and_lid || is C.or_lid || is C.imp_lid || is C.iff_lid ->
-    let? p = dyn_decide env p in
-    let? q = dyn_decide env q in
-    Some (if is C.and_lid then app C.op_And [S.as_arg p; S.as_arg q]
-          else if is C.or_lid then app C.op_Or [S.as_arg p; S.as_arg q]
-          else if is C.imp_lid then app C.op_Or [S.as_arg (not_ p); S.as_arg q]
-          else app C.op_Eq [S.iarg U.t_bool; S.as_arg p; S.as_arg q])
-  | [(t, _); (x, _); (y, _)] when is C.eq2_lid ->
-    Some (app C.op_Eq [S.iarg t; S.as_arg x; S.as_arg y])
+  | [(b, _)] when U.is_fvar C.b2t_lid hd -> Some b
   | _ ->
     (* E.g. a user-defined predicate: look through its definition. *)
     match N.unfold_head_once env phi with
     | Some phi' -> dyn_decide env phi'
     | None -> None
 
-let dyn_undecidable (#a:Type) (env:Env.env) (phi:term) : ML a =
+let dyn_not_boolean (#a:Type) (env:Env.env) (phi:term) : ML a =
   raise_error env Errors.Error_TypeError [
-    text "This obligation of a" ^/^ pp C.effect_DYN_lid ^/^
-      text "computation cannot be discharged statically without SMT, and it cannot be checked at runtime since it is not decidable:";
+    text "This obligation of a" ^/^ pp C.effect_Dyn_lid ^/^
+      text "computation did not simplify away. A runtime check requires a proposition of the form b2t b for a total boolean b:";
     pp phi;
   ]
 
@@ -2007,37 +1988,37 @@ let dyn_undecidable (#a:Type) (env:Env.env) (phi:term) : ML a =
    free in [phi].  Returns the boolean and the guard of its well-typedness. *)
 let dyn_check_of env (phi:term) : ML (term & guard_t) =
   match dyn_decide env phi with
-  | None -> dyn_undecidable env phi
+  | None -> dyn_not_boolean env phi
   | Some b ->
     let env_b = Env.set_expected_typ ({ env with dyn_checks = false }) U.t_bool in
     let b, c, g = env.tc_term env_b b in
     if not (U.is_total_comp c)
-    then dyn_undecidable env phi;
+    then dyn_not_boolean env phi;
     b, g
 
-(* [let x = e in f x], or [f e] if [e] is pure, in the [DYN] effect. *)
+(* [let x = e in f x], or [f e] if [e] is pure, with [f] in [EXN]. *)
 let dyn_apply env (e:term) (lc:comp) (f:term) (eargs:S.args) (res_t:typ) : ML (term & comp & guard_t) =
-  let lc2 = dyn_comp res_t in
+  let lc2 = exn_comp res_t in
   let lc_res, g_res = bind e.pos false env (Some e) (lc, Env.trivial_guard) (None, lc2, Env.trivial_guard) in
   let eff_res = U.comp_effect_name lc_res in
   let e =
     if U.is_pure_or_ghost_comp lc
     then
       let e = mk_Tm_app f (eargs@[S.as_arg e]) e.pos in
-      let e = maybe_lift env e C.effect_DYN_lid eff_res res_t in
+      let e = maybe_lift env e C.effect_EXN_lid eff_res res_t in
       maybe_monadic env e eff_res res_t
     else
       let x = S.new_bv (Some e.pos) (U.comp_result lc) in
       let e2 = mk_Tm_app f (eargs@[x |> S.bv_to_name |> S.as_arg]) e.pos in
       let e = maybe_lift env e (U.comp_effect_name lc) eff_res (U.comp_result lc) in
-      let e2 = maybe_lift (Env.push_bv env x) e2 C.effect_DYN_lid eff_res res_t in
+      let e2 = maybe_lift (Env.push_bv env x) e2 C.effect_EXN_lid eff_res res_t in
       let lb = U.mk_letbinding (Inl x) [] (U.comp_result lc) eff_res e [] e.pos in
       let e = mk (Tm_let {lbs=(false, [lb]); body=SS.close [S.mk_binder x] e2}) e.pos in
       maybe_monadic env e eff_res res_t
   in
   e, lc_res, g_res
 
-(* In [DYN] mode, coerce [e : lc] to the expected type [exp_t] with a runtime
+(* In [Dyn] mode, coerce [e : lc] to the expected type [exp_t] with a runtime
    check of the refinements of [exp_t] that are not trivially satisfied.
    Returns [None] when no check is needed, or when [exp_t] is not a
    refinement of a supertype of [e]'s type: the caller then proceeds as
@@ -2076,15 +2057,13 @@ let rec maybe_dyn_cast env (e:term) (lc:comp) (exp_t:typ) : ML (option (term & c
     let check, g_check = dyn_check_of env_x phi in
     let u = env.universe_of env base in
     let cast = S.mk_Tm_uinst (S.fvar (Ident.set_lid_range C.dyncheck_cast_lid e.pos) None) [u] in
-    let eargs = [S.iarg base;
-                 S.iarg (U.abs xs phi None);
-                 S.as_arg (U.abs xs check None)] in
+    let eargs = [S.iarg base; S.as_arg (U.abs xs check None)] in
     let e, lc, g = dyn_apply env e lc cast eargs exp_t in
     Some (e, lc, Env.conj_guards [g_base; Env.close_guard env [xb] g_check; g])
     end
   | _ -> None
 
-(* In [DYN] mode, a runtime check of the precondition [squash phi] (the type
+(* In [Dyn] mode, a runtime check of the precondition [squash phi] (the type
    of an implicit binder) when it is not trivially satisfied. *)
 let maybe_dyn_require env (r:Range.t) (sq:typ) : ML (option (term & comp & guard_t)) =
   match U.un_squash (N.unfold_whnf env sq) with
@@ -2094,10 +2073,10 @@ let maybe_dyn_require env (r:Range.t) (sq:typ) : ML (option (term & comp & guard
     let env = Env.set_range env r in
     let check, g = dyn_check_of env phi in
     let req = S.fvar (Ident.set_lid_range C.dyncheck_require_lid r) None in
-    let e = mk_Tm_app req [S.iarg phi; S.as_arg check] r in
+    let e = mk_Tm_app req [S.as_arg check] r in
     let res_t = U.mk_squash phi in
-    let e = maybe_monadic env e C.effect_DYN_lid res_t in
-    Some (e, dyn_comp res_t, g)
+    let e = maybe_monadic env e C.effect_EXN_lid res_t in
+    Some (e, exn_comp res_t, g)
 
 let maybe_coerce_lc env (e:term) (lc:comp) (exp_t:term) : ML (term & comp & guard_t) =
   match (if env.dyn_checks && not env.nocoerce then maybe_dyn_cast env e lc exp_t else None) with

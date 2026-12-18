@@ -2999,7 +2999,7 @@ and check_application_args env head (chead:comp) ghead args expected_topt : ML (
                        then TcUtil.maybe_dyn_require env head.pos (SS.subst subst x.sort)
                        else None) with
           | Some (e, c, g') ->
-            (* [DYN]: the precondition is checked at runtime by the effectful
+            (* [Dyn]: the precondition is checked at runtime by the effectful
                argument [e], which is bound like any other. *)
             let aq = U.aqual_of_binder b in
             let x = { x with sort = U.comp_result c } in
@@ -4942,7 +4942,7 @@ and tc_smt_pats en pats : ML _ =
 
 and tc_tot_or_gtot_term_maybe_solve_deferred (env:env) (e:term) (msg:option string) (solve_deferred:bool)
 : ML (term & comp & guard_t)
-= let env = { env with dyn_checks = false } in (* a pure term has no [DYN] checks *)
+= let env = { env with dyn_checks = false } in (* a pure term has no dynamic checks *)
   let e, c, g = tc_maybe_toplevel_term env e in
   if U.is_tot_or_gtot_comp c
   then (

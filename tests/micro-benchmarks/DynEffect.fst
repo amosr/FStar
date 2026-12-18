@@ -1,6 +1,6 @@
 module DynEffect
 
-(* The DYN effect turns obligations that need SMT into runtime checks. *)
+(* Dyn uses EXN but turns selected obligations into runtime checks. *)
 open FStar.DynCheck
 
 (* A result refinement *)
@@ -14,24 +14,38 @@ let call_take (x:int) : Dyn nat = take_nat x
 let div_by (x y:int) : Pure int (requires y <> 0) (ensures fun _ -> True) = x / y
 let call_div (x y:int) : Dyn int = div_by x y
 
-(* Connectives, and a user-defined predicate that unfolds to them *)
-let in_range (x:int) : Dyn (z:int{z >= 0 /\ z < 10}) = x
+(* Boolean connectives and predicates that unfold to an embedded boolean *)
+let in_range (x:int) : Dyn (z:int{z >= 0 && z < 10}) = x
 let small (x:int) : prop = x < 100
 let use_small (x:int) : Dyn (z:int{small z}) = x
+
+[@@expect_failure [12]]
+let prop_and (x:int) : Dyn (z:int{z >= 0 /\ z < 10}) = x
+
+[@@expect_failure [12]]
+let prop_eq (x:int) : Dyn (z:int{z == 0}) = x
 
 (* Trivial obligations need no check *)
 let triv (x:nat) : Dyn int = x
 
 assume val choose () : Nd bool
+let use_nondet () : Dyn bool = choose ()
 
+assume val may_diverge () : Dv int
+let use_div () : DYN pos = may_diverge ()
+
+exception Other
+let propagate_exception () : Dyn unit = FStar.Exn.raise Other
+
+(* Plain EXN does not request elaboration, and checks cannot run in Div. *)
+[@@expect_failure [19]]
+let exn_bad (x:int) : Exn pos = x + 1
 [@@expect_failure [34]]
-let no_nondet () : Dyn bool = choose ()
-
-let run_in_div (x:int) : Dv pos = incr_pos x
+let no_dyn_in_div (x:int) : Dv pos = incr_pos x
 
 (* Bounded integers: additions use mathematical integers, then check the
    bounds at the recursive call rather than wrapping on overflow. *)
-type u64 = n:nat { n < pow2 64 }
+type u64 = n:int { n >= 0 && n < pow2 64 }
 
 let sumupto (upto:u64) : Dyn u64 =
   let rec loop (acc:u64) (n:u64) : Dyn u64 =

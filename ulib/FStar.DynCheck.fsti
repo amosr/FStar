@@ -1,41 +1,29 @@
 module FStar.DynCheck
 
-/// The [DYN] effect: dynamically-checked proof obligations.
+/// [Dyn] and [DYN] are spellings of [EXN] that opt into dynamically checked
+/// proof obligations. Plain [Exn]/[EXN] annotations keep static checking.
 ///
-/// When the typechecker checks a computation in the [DYN] effect, proof
+/// When the typechecker checks a [Dyn] or [DYN] computation, proof
 /// obligations that it cannot discharge by normalization and simplification
 /// alone -- refinements of expected types and preconditions of callees -- are
-/// not sent to the SMT solver. Instead, each one is compiled to a boolean
-/// test that runs at runtime and aborts the program if it fails. Such an
-/// obligation must therefore be decidable: it must be built from [b2t] of
-/// boolean expressions, [True], [False], [/\], [\/], [~], [==>], [<==>] and
-/// [==] at an [eqtype]. Any other obligation is reported as an error.
+/// not sent to the SMT solver. Instead, each one is compiled to a runtime
+/// boolean test that raises [Dyn_check_failed] if it fails. Such an
+/// obligation must reduce to [b2t b] for a total boolean [b]. Use boolean
+/// operators such as [&&], [||] and [=] rather than propositional connectives
+/// or equality ([/\], [\/], [==]). Other obligations are rejected.
 ///
-/// [DYN] admits pure, deterministic computations, but is partial: a failed
-/// check never returns normally, and a computation may diverge. [DYN] lifts
-/// to [Div], but does not admit [NDET] or [Div] computations.
+/// Like [EXN], these computations may call [Div], [NDET] and [EXN] code.
 
-assume effect DYN
+effect DYN (a: Type) = EXN a
+effect Dyn (a: Type) = EXN a
 
-assume sub_effect Tot ~> DYN
+exception Dyn_check_failed of string
 
-assume sub_effect DYN ~> Div
+(** Raise [Dyn_check_failed] with a message. *)
+val dyn_abort (#a: Type) (msg: string) : Exn a
 
-(** [Dyn] is the Hoare-style counterpart of [DYN] *)
-effect Dyn (a: Type) = DYN a
+(** Return [x] if [check x] holds, and raise [Dyn_check_failed] otherwise. *)
+val dyn_cast (#a: Type) (check: a -> bool) (x: a) : Exn (y: a{check y})
 
-(** Abort the program with a message. *)
-val dyn_abort (#a: Type) (msg: string) : Dyn a
-
-(** [dyn_cast #a #p check x] returns [x] at the refined type [y:a{p y}] if
-    [check x] holds, and aborts otherwise.
-
-    TRUSTED: this is sound only if [check] decides [p]. The typechecker
-    inserts it only with a [check] that it derived from [p]; do not call it
-    directly. *)
-val dyn_cast (#a: Type) (#p: a -> prop) (check: a -> bool) (x: a) : Dyn (y: a{p y})
-
-(** [dyn_require #p check] proves [p] if [check] holds, and aborts otherwise.
-
-    TRUSTED: as for [dyn_cast], [check] must decide [p]. *)
-val dyn_require (#p: prop) (check: bool) : Dyn (squash p)
+(** Return a proof if [check] holds, and raise [Dyn_check_failed] otherwise. *)
+val dyn_require (check: bool) : Exn (squash check)

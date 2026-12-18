@@ -307,13 +307,15 @@ let effect_Ghost_lid = pconst "Ghost"
 let effect_DIV_lid   = psconst "DIV"
 let effect_Div_lid   = psconst "Div"
 let effect_Dv_lid    = psconst "Dv"
+let effect_EXN_lid   = psconst "EXN"
 let effect_NDET_lid  = psconst "NDET"
 let effect_Ndet_lid  = psconst "Ndet"
 let effect_Nd_lid    = psconst "Nd"
 
-(* The [DYN] effect of dynamically-checked obligations, see ulib/FStar.DynCheck.fsti *)
+(* Effect spellings that request dynamic checks, see ulib/FStar.DynCheck.fsti. *)
 let dyncheck_const s    = p2l ["FStar"; "DynCheck"; s]
 let effect_DYN_lid      = dyncheck_const "DYN"
+let effect_Dyn_lid      = dyncheck_const "Dyn"
 let dyncheck_cast_lid   = dyncheck_const "dyn_cast"
 let dyncheck_require_lid = dyncheck_const "dyn_require"
 
