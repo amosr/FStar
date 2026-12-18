@@ -1037,7 +1037,7 @@ and tc_maybe_toplevel_term env (e:term) : ML (term                  (* type-chec
 
       | Tm_fvar {fv_name=field_name; fv_qual=Some (Unresolved_projector candidate)}, (e, None)::rest ->
         (* ToSyntax left an unresolved projector, we have to use type info to disambiguate *)
-        let proceed_with choice =
+        let proceed_with receiver choice =
           match choice with
           | None ->
             raise_error field_name Errors.Fatal_IdentifierNotFound [
@@ -1045,8 +1045,41 @@ and tc_maybe_toplevel_term env (e:term) : ML (term                  (* type-chec
             ]
           | Some choice ->
             let f = S.fv_to_tm choice in
-            let term = S.mk_Tm_app f ((e, None)::rest) top.pos in
+            let term = S.mk_Tm_app f ((receiver, None)::rest) top.pos in
             tc_term env term
+        in
+        let constructor_name (rdc:DsEnv.record_or_dc) =
+          lid_of_ids (ns_of_lid rdc.typename @ [rdc.constrname])
+        in
+        let projector (rdc:DsEnv.record_or_dc) i =
+          let constrname = constructor_name rdc in
+          let projname = mk_field_projector_name_from_ident constrname i in
+          let qual = if rdc.is_record then Some (Record_projector (constrname, i)) else None in
+          S.lid_as_fv (set_lid_range projname (range_of_lid field_name)) qual
+        in
+        let find_field (rdc:DsEnv.record_or_dc) =
+          List.tryFind (fun (i, _, _) -> TcUtil.field_name_matches field_name rdc i) rdc.fields
+        in
+        let try_inline_payload (rdc:DsEnv.record_or_dc) =
+          match rdc.fields with
+          | [(i, false, t)] when not rdc.is_record ->
+            begin match Overload.base_head_fv env t with
+            | None -> None
+            | Some payload ->
+              begin match Env.lookup_sigelt env payload.fv_name with
+              | None -> None
+              | Some se ->
+                match U.get_attribute Const.desugar_of_variant_record_lid se.sigattrs with
+                | Some [({n=Tm_constant (Const_string (ctor, _))}, None)]
+                    when ctor = string_of_lid (constructor_name rdc) ->
+                  begin match TcUtil.try_lookup_record_type env payload.fv_name with
+                  | Some record when record.is_record -> Some (projector rdc i, record)
+                  | _ -> None
+                  end
+                | _ -> None
+              end
+            end
+          | _ -> None
         in
         //We have e.f, use the type of e to disambiguate.
         //This is a speculative check: its guard is dropped on purpose, since
@@ -1064,27 +1097,20 @@ and tc_maybe_toplevel_term env (e:term) : ML (term                  (* type-chec
         match Overload.base_head_fv env (U.comp_result lc) with
         | Some type_name -> (
           match TcUtil.try_lookup_record_type env type_name.fv_name with
-          | None -> proceed_with candidate
+          | None -> proceed_with e candidate
           | Some rdc ->
-            let i =
-              List.tryFind
-                (fun (i, _, _) -> TcUtil.field_name_matches field_name rdc i)
-                rdc.fields
+            let receiver, rdc, fallback =
+              match try_inline_payload rdc with
+              | None -> e, rdc, candidate
+              | Some (unwrap, record) ->
+                let payload = S.mk_Tm_app (S.fv_to_tm unwrap) [S.as_arg e] e.pos in
+                payload, record, None
             in
-            match i with
-            | None -> proceed_with candidate
-            | Some (i, _, _) ->
-              let constrname = FStarC.Ident.lid_of_ids (Ident.ns_of_lid rdc.typename @ [rdc.constrname]) in
-              let projname = mk_field_projector_name_from_ident constrname i in
-              let qual = if rdc.is_record then Some (Record_projector (constrname, i)) else None in
-              let choice =
-                S.lid_as_fv
-                  (Ident.set_lid_range projname (Ident.range_of_lid field_name))
-                  qual
-              in
-              proceed_with (Some choice)
+            match find_field rdc with
+            | Some (i, _, _) -> proceed_with receiver (Some (projector rdc i))
+            | None -> proceed_with receiver fallback
           )
-        | None -> proceed_with candidate
+        | None -> proceed_with e candidate
         end)
 
       | Tm_fvar {fv_qual=Some (Unresolved_name _)}, _

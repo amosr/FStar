@@ -227,6 +227,13 @@ fields. Here's an example.
   ``p.x``; See ``dot``, which computes a dot product using dot
   notation.
 
+* Dot notation also works for an inline record payload of a
+  single-constructor variant. For ``type wrapped = | Wrap { x:int }``,
+  ``w.x`` means ``(Wrap?._0 w).x``. Dot notation looks only at the
+  payload's fields, even for ``w._0``. Use ``Wrap?._0 w`` to get the
+  entire payload. This does not apply to a constructor that takes a
+  separately declared record type.
+
 * Records also support the ``with`` notation to construct a new record
   whose fields are the same as the old record, except for those fields
   mentioned after the ``with``. That is, ``translate_X p shift``
