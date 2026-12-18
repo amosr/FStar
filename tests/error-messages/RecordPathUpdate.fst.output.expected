@@ -1,0 +1,3 @@
+* Info at RecordPathUpdate.fst(8,15-8,18):
+  - Expected failure:
+  - Record field paths contain duplicate or overlapping assignments

@@ -133,6 +133,78 @@ let qualify_field_names record_or_dc_lid field_names : ML _ =
     in
     List.rev field_names_rev
 
+let group_record_update_paths
+    (entries:list (list lident & term))
+    : ML (list (lident & list (list lident & term))) =
+  let field_names =
+    List.fold_left
+      (fun names (path, value) ->
+        match path with
+        | [] ->
+          raise_error value Errors.Fatal_SyntaxError
+            "Record field paths cannot be empty"
+        | field::_ ->
+          if List.existsb (fun name -> Ident.lid_equals name field) names
+          then names
+          else names @ [field])
+      [] entries
+  in
+  List.map
+    (fun field ->
+      let matching =
+        List.filter
+          (fun (path, _) ->
+            match path with
+            | first::_ -> Ident.lid_equals first field
+            | [] -> false)
+          entries
+      in
+      let tails =
+        List.map
+          (fun (path, value) ->
+            match path with
+            | _::rest -> rest, value
+            | [] ->
+              raise_error value Errors.Fatal_SyntaxError
+                "Record field paths cannot be empty")
+          matching
+      in
+      field, tails)
+    field_names
+
+let rec lower_record_update_paths
+    (range:Range.t)
+    (base:option term)
+    (entries:list (list lident & term))
+    : ML (list (list lident & term)) =
+  let grouped = group_record_update_paths entries in
+  List.map
+    (fun (field, tails) ->
+      let direct, deeper = List.partition (fun (path, _) -> List.isEmpty path) tails in
+      match direct, deeper with
+      | [([], value)], [] -> [field], value
+      | [], _::_ ->
+        let nested_base =
+          Option.map (fun e -> mk_term (Project (e, field)) range Expr) base
+        in
+        let nested_fields = lower_record_update_paths range nested_base deeper in
+        let nested = mk_term (Record (nested_base, nested_fields)) range Expr in
+        [field], nested
+      | _ ->
+        let value =
+          match direct with
+          | (_, value)::_ -> value
+          | [] ->
+            match deeper with
+            | (_, value)::_ -> value
+            | [] ->
+              raise_error range Errors.Fatal_SyntaxError
+                "Record field paths cannot be empty"
+        in
+        raise_error value Errors.Fatal_SyntaxError
+          "Record field paths contain duplicate or overlapping assignments")
+    grouped
+
 let desugar_disjunctive_pattern annotated_pats when_opt branch : ML _ =
     annotated_pats |> List.map (fun (pat, annots) ->
         let branch = List.fold_left (fun br (bv, ty, _) ->
@@ -1856,80 +1928,108 @@ and desugar_term_maybe_top (top_level:bool) (env:env_t) (top:term) : ML (S.term 
 
     | Record(eopt, fields) ->
       (* Record literals have to wait for type information to be fully resolved *)
-      let fields =
-        List.map
-          (fun (path, fval) ->
-            match path with
-            | [fn] -> (fn, fval)
-            | _ ->
-              raise_error fval Errors.Fatal_SyntaxError
-                "Nested field paths in record expressions are not yet supported")
+      let () =
+        List.iter
+          (fun (path, value) ->
+            if List.isEmpty path then
+              raise_error value Errors.Fatal_SyntaxError
+                "Record field paths cannot be empty")
           fields
       in
-      let record_opt =
-        let fns = List.map fst fields in
-        try_lookup_record_by_field_name_many env fns
+      let has_nested_path =
+        List.existsb (fun (path, _) -> List.length path > 1) fields
       in
-      let fields, aqs =
-          List.map
-              (fun (fn, fval) ->
-                let fval, aq = desugar_term_aq env fval in
-                (fn, fval), aq)
-              fields
-          |> List.unzip
-      in
-      (* Note, we have to unzip the fields and maintain the field
-         names in the qualifier and the field assignments in the term.
-
-         This is because the qualifiers intentionally are not meant to
-         contain terms (only lidents, fv etc.).
-
-         If they did contain terms, then we'd have to substitute in
-         them, close, open etc. which I wanted to avoid.
-      *)
-      let field_names, assignments = List.unzip fields in
-      let args = List.map (fun f -> f, None) assignments in
-      let aqs = List.flatten aqs in
-      let uc =
-        match record_opt with
+      if has_nested_path then begin
+        begin match eopt with
         | None ->
-          { uc_base_term = Some? eopt;
-            uc_typename = None;
-            uc_fields = field_names }
-        | Some record ->
-          { uc_base_term = Some? eopt;
-            uc_typename = Some record.typename;
-            uc_fields = qualify_field_names record.typename field_names }
-      in
-      let head =
-          let lid = lid_of_path ["__dummy__"] top.range in
-          S.fvar_with_dd lid
-                 (Some (Unresolved_constructor uc))
-      in
-      let mk_result args = S.mk_Tm_app head args top.range in
-      begin
-      match eopt with
-      | None -> mk_result args, aqs
-      | Some e ->
-        let e, aq = desugar_term_aq env e in
-        let tm =
-          match (SS.compress e).n with
-          | Tm_name _
-          | Tm_fvar _ ->
-            //no need to hoist
-            mk_result ((e, None)::args)
+          let grouped = lower_record_update_paths top.range None fields in
+          desugar_term_aq env (mk_term (Record (None, grouped)) top.range Expr)
+        | Some e ->
+          let lower base =
+            let grouped = lower_record_update_paths top.range (Some base) fields in
+            mk_term (Record (Some base, grouped)) top.range Expr
+          in
+          match e.tm with
+          | Var _
+          | Name _ ->
+            desugar_term_aq env (lower e)
           | _ ->
-            (* If the base term is not a name, we hoist it *)
-            let x = FStarC.Ident.gen e.pos in
+            let x = FStarC.Ident.gen e.range in
             let env', bv_x = push_bv env x in
-            let nm = S.bv_to_name bv_x in
-            let body = mk_result ((nm, None)::args) in
+            let base = mk_term (Var (lid_of_ids [x])) e.range Expr in
+            let lowered = lower base in
+            let e, base_aq = desugar_term_aq env e in
+            let body, aqs = desugar_term_aq env' lowered in
             let body = SS.close [S.mk_binder bv_x] body in
             let lb = mk_lb ([], Inl bv_x, S.tun, e, e.pos) in
-            mk (Tm_let {lbs=(false, [lb]); body})
+            mk (Tm_let {lbs=(false, [lb]); body}), base_aq@aqs
+        end
+      end else begin
+        let fields = List.map (fun (path, value) -> List.hd path, value) fields in
+        let record_opt =
+          let fns = List.map fst fields in
+          try_lookup_record_by_field_name_many env fns
         in
-        tm,
-        aq@aqs
+        let fields, aqs =
+          List.map
+            (fun (fn, fval) ->
+              let fval, aq = desugar_term_aq env fval in
+              (fn, fval), aq)
+            fields
+          |> List.unzip
+        in
+        (* Note, we have to unzip the fields and maintain the field
+           names in the qualifier and the field assignments in the term.
+
+           This is because the qualifiers intentionally are not meant to
+           contain terms (only lidents, fv etc.).
+
+           If they did contain terms, then we'd have to substitute in
+           them, close, open etc. which I wanted to avoid.
+        *)
+        let field_names, assignments = List.unzip fields in
+        let args = List.map (fun f -> f, None) assignments in
+        let aqs = List.flatten aqs in
+        let uc =
+          match record_opt with
+          | None ->
+            { uc_base_term = Some? eopt;
+              uc_typename = None;
+              uc_fields = field_names }
+          | Some record ->
+            { uc_base_term = Some? eopt;
+              uc_typename = Some record.typename;
+              uc_fields = qualify_field_names record.typename field_names }
+        in
+        let head =
+          let lid = lid_of_path ["__dummy__"] top.range in
+          S.fvar_with_dd lid
+            (Some (Unresolved_constructor uc))
+        in
+        let mk_result args = S.mk_Tm_app head args top.range in
+        begin match eopt with
+        | None -> mk_result args, aqs
+        | Some e ->
+          let e, aq = desugar_term_aq env e in
+          let tm =
+            match (SS.compress e).n with
+            | Tm_name _
+            | Tm_fvar _ ->
+              //no need to hoist
+              mk_result ((e, None)::args)
+            | _ ->
+              (* If the base term is not a name, we hoist it *)
+              let x = FStarC.Ident.gen e.pos in
+              let _, bv_x = push_bv env x in
+              let nm = S.bv_to_name bv_x in
+              let body = mk_result ((nm, None)::args) in
+              let body = SS.close [S.mk_binder bv_x] body in
+              let lb = mk_lb ([], Inl bv_x, S.tun, e, e.pos) in
+              mk (Tm_let {lbs=(false, [lb]); body})
+          in
+          tm,
+          aq@aqs
+        end
       end
 
     | Project(e, f) ->
