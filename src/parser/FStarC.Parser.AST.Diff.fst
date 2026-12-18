@@ -223,8 +223,8 @@ and eq_term' (t1 t2:term')
       b1 = b2
     | Record (topt1, fs1), Record (topt2, fs2) ->
       eq_option eq_term topt1 topt2 &&
-      eq_list (fun (l1, t1) (l2, t2) ->
-                 Ident.lid_equals l1 l2 &&
+      eq_list (fun (p1, t1) (p2, t2) ->
+                 eq_list (fun l1 l2 -> Ident.lid_equals l1 l2) p1 p2 &&
                  eq_term t1 t2)
               fs1 fs2
     | Project (t1, l1), Project (t2, l2) ->

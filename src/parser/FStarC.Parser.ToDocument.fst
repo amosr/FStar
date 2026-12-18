@@ -2002,8 +2002,8 @@ and p_refinedBinder b phi : ML _ =
 
 (* A simple def can be followed by a ';'. Protect except for the last one. *)
 and p_simpleDef ps lid_e : ML _ =
-  let (lid, e) = lid_e in
-  group (p_qlidentOrOperator lid ^/^ equals ^/^ p_noSeqTermAndComment ps false e)
+  let (path, e) = lid_e in
+  group (separate_map dot p_qlidentOrOperator path ^/^ equals ^/^ p_noSeqTermAndComment ps false e)
 
 
 and p_appTerm e : ML _ = match e.tm with

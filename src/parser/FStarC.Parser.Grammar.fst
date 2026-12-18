@@ -804,11 +804,11 @@ and record_term (ps:pstate) : ML term =
   ignore (expect ps RBRACE);
   mk_term (Record (base, fields)) r Expr
 
-and simpleDef (ps:pstate) : ML (lident & term) =
+and simpleDef (ps:pstate) : ML (list lident & term) =
   let i0 = !ps.idx in
   let lid = qlidentOrOperator ps in
-  if accept ps EQUALS then (lid, p_noSeqTerm ps)
-  else (lid, mk_term (Var (lid_of_ids [ident_of_lid lid])) (loc ps i0) Un)
+  if accept ps EQUALS then ([lid], p_noSeqTerm ps)
+  else ([lid], mk_term (Var (lid_of_ids [ident_of_lid lid])) (loc ps i0) Un)
 
 (* onlyTrailingTerm *)
 and only_trailing (ps:pstate) : ML term =
@@ -2166,8 +2166,12 @@ let effectDefinition (ps:pstate) : ML effect_decl =
     match r.tm with
     | Paren r -> decls r
     | Record (None, flds) ->
-      map_inorder (fun (lid, t) ->
-        mk_decl (Tycon (false, false, [TyconAbbrev (ident_of_lid lid, [], None, t)])) t.range [])
+      map_inorder (fun (path, t) ->
+        match path with
+        | [lid] ->
+          mk_decl (Tycon (false, false, [TyconAbbrev (ident_of_lid lid, [], None, t)])) t.range []
+        | _ ->
+          syntax_error t.range "Syntax error: effect combinator names cannot be field paths")
         flds
     | _ ->
       syntax_error r.range "Syntax error: effect combinators should be declared as a record"

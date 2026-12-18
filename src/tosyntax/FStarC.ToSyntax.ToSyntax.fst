@@ -1856,6 +1856,16 @@ and desugar_term_maybe_top (top_level:bool) (env:env_t) (top:term) : ML (S.term 
 
     | Record(eopt, fields) ->
       (* Record literals have to wait for type information to be fully resolved *)
+      let fields =
+        List.map
+          (fun (path, fval) ->
+            match path with
+            | [fn] -> (fn, fval)
+            | _ ->
+              raise_error fval Errors.Fatal_SyntaxError
+                "Nested field paths in record expressions are not yet supported")
+          fields
+      in
       let record_opt =
         let fns = List.map fst fields in
         try_lookup_record_by_field_name_many env fns

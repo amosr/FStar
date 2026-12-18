@@ -1403,8 +1403,8 @@ let collect_module_or_decls (filename:string) (m:either modul (list decl)) : ML 
     | Record (t, idterms) ->
         Option.iter collect_term t;
         List.iter
-          (fun (fn, t) ->
-            collect_fieldname fn;
+          (fun (path, t) ->
+            List.iter collect_fieldname path;
             collect_term t)
           idterms
     | Project (t, f) ->
