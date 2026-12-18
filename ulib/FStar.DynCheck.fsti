@@ -11,12 +11,13 @@ module FStar.DynCheck
 /// boolean expressions, [True], [False], [/\], [\/], [~], [==>], [<==>] and
 /// [==] at an [eqtype]. Any other obligation is reported as an error.
 ///
-/// A failed check never returns, so a [DYN] computation is only partially
-/// correct, just like a [Div] one; [DYN] lifts to [Div] accordingly.
+/// [DYN] admits pure, deterministic computations, but is partial: a failed
+/// check never returns normally, and a computation may diverge. [DYN] lifts
+/// to [Div], but does not admit [NDET] or [Div] computations.
 
 assume effect DYN
 
-assume sub_effect NDET ~> DYN
+assume sub_effect Tot ~> DYN
 
 assume sub_effect DYN ~> Div
 

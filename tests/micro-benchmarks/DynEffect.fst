@@ -22,6 +22,13 @@ let use_small (x:int) : Dyn (z:int{small z}) = x
 (* Trivial obligations need no check *)
 let triv (x:nat) : Dyn int = x
 
+assume val choose () : Nd bool
+
+[@@expect_failure [34]]
+let no_nondet () : Dyn bool = choose ()
+
+let run_in_div (x:int) : Dv pos = incr_pos x
+
 (* Bounded integers: additions use mathematical integers, then check the
    bounds at the recursive call rather than wrapping on overflow. *)
 type u64 = n:nat { n < pow2 64 }
