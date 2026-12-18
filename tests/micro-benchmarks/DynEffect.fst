@@ -22,6 +22,16 @@ let use_small (x:int) : Dyn (z:int{small z}) = x
 (* Trivial obligations need no check *)
 let triv (x:nat) : Dyn int = x
 
+(* Bounded integers: additions use mathematical integers, then check the
+   bounds at the recursive call rather than wrapping on overflow. *)
+type u64 = n:nat { n < pow2 64 }
+
+let sumupto (upto:u64) : Dyn u64 =
+  let rec loop (acc:u64) (n:u64) : Dyn u64 =
+    if n < upto then loop (acc + n) (n + 1) else acc
+  in
+  loop 0 0
+
 (* An undecidable obligation is an error *)
 let p (x:int) : prop = forall (y:int). y * y >= x
 [@@expect_failure [12]]
