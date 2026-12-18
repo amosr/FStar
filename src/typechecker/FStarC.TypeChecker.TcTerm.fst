@@ -786,7 +786,7 @@ and tc_maybe_toplevel_term env (e:term) : ML (term                  (* type-chec
     let env0, _ = Env.clear_expected_typ env in
     let expected_c, _, g = tc_comp env0 expected_c in
     let e, c', g' = tc_term
-      (Env.set_expected_typ_maybe_eq env0 (U.comp_result expected_c) use_eq)
+      (Env.set_expected_typ_maybe_eq { env0 with dyn_checks = TcUtil.is_dyn_comp expected_c } (U.comp_result expected_c) use_eq)
       e in
     let e, expected_c, g'' =
       let c', g_c' = (c', Env.trivial_guard) in
@@ -2524,7 +2524,11 @@ and tc_abs env (top:term) (bs:binders) (body:term) : ML (term & comp & guard_t) 
            | _ -> Inl (Option.dflt false use_eq_opt))
       in
       let body, cbody, guard_body =
-        tc_term ({envbody with top_level=false}) body in
+        let envbody = { envbody with top_level = false;
+                                     dyn_checks = (match c_opt with
+                                                   | Some c -> TcUtil.is_dyn_comp c
+                                                   | None -> false) } in
+        tc_term envbody body in
 
       //we don't abstract over subtyping constraints; so solve them now
       //but leave out the tactics constraints for later so that the tactic
@@ -2990,7 +2994,20 @@ and check_application_args env head (chead:comp) ghead args expected_topt : ML (
            and so would drop the effect. *)
         | ({binder_bv=x;binder_qual=Some (Implicit _)})::rest, []
           when is_squash_typ env (SS.subst subst x.sort) ->
-          instantiate_one_and_go head.pos (List.hd bs) rest []
+          let b = List.hd bs in
+          begin match (if env.dyn_checks
+                       then TcUtil.maybe_dyn_require env head.pos (SS.subst subst x.sort)
+                       else None) with
+          | Some (e, c, g') ->
+            (* [DYN]: the precondition is checked at runtime by the effectful
+               argument [e], which is bound like any other. *)
+            let aq = U.aqual_of_binder b in
+            let x = { x with sort = U.comp_result c } in
+            tc_args head_info (subst, ((e, aq), Some x, c)::outargs,
+                               (S.bv_to_name x, aq)::arg_rets, g ++ g', x::fvs) rest []
+          | None ->
+            instantiate_one_and_go head.pos b rest []
+          end
 
         (* Expect an implicit but user provided a concrete argument, instantiate the implicit. *)
         | ({binder_bv=x;binder_qual=Some (Implicit _)})::rest, (_, None)::_
@@ -4925,7 +4942,8 @@ and tc_smt_pats en pats : ML _ =
 
 and tc_tot_or_gtot_term_maybe_solve_deferred (env:env) (e:term) (msg:option string) (solve_deferred:bool)
 : ML (term & comp & guard_t)
-= let e, c, g = tc_maybe_toplevel_term env e in
+= let env = { env with dyn_checks = false } in (* a pure term has no [DYN] checks *)
+  let e, c, g = tc_maybe_toplevel_term env e in
   if U.is_tot_or_gtot_comp c
   then (
     let g =

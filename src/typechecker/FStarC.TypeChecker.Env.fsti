@@ -165,6 +165,7 @@ and env = {
   uvar_subtyping :bool;
   intactics      :bool;                         (* we are currently running a tactic *)
   nocoerce       :bool;                         (* do not apply any coercions *)
+  dyn_checks     :bool;                         (* checking a [DYN] computation: compile non-trivial obligations to runtime checks *)
 
   tc_term :env -> term -> ML (term & comp & guard_t); (* typechecker callback; G |- e : C <== g *)
   typeof_tot_or_gtot_term :env -> term -> must_tot -> ML (term & typ & guard_t); (* typechecker callback; G |- e : (G)Tot t <== g *)

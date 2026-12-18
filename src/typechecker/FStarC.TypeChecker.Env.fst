@@ -342,6 +342,7 @@ let initial_env deps
     is_iface=false;
     admit=false;
     nocoerce=false;
+    dyn_checks=false;
     failhard=false;
     flychecking=false;
     uvar_subtyping=true;

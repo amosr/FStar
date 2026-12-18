@@ -311,6 +311,12 @@ let effect_NDET_lid  = psconst "NDET"
 let effect_Ndet_lid  = psconst "Ndet"
 let effect_Nd_lid    = psconst "Nd"
 
+(* The [DYN] effect of dynamically-checked obligations, see ulib/FStar.DynCheck.fsti *)
+let dyncheck_const s    = p2l ["FStar"; "DynCheck"; s]
+let effect_DYN_lid      = dyncheck_const "DYN"
+let dyncheck_cast_lid   = dyncheck_const "dyn_cast"
+let dyncheck_require_lid = dyncheck_const "dyn_require"
+
 (* Canonical classification of the primitive effects.
 
    Each of the four primitive effects has several spellings: the
