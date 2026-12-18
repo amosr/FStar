@@ -10,6 +10,7 @@ CUSTARD_TESTS += Typeclass
 CUSTARD_TESTS += Unroll
 CUSTARD_TESTS += Layouts
 CUSTARD_TESTS += Effects
+CUSTARD_TESTS += DynCheckRuntime
 CUSTARD_TESTS += Curried
 CUSTARD_TESTS += Implicits
 CUSTARD_TESTS += MachineInts
