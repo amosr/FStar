@@ -1060,7 +1060,7 @@ and tc_maybe_toplevel_term env (e:term) : ML (term                  (* type-chec
 
       | Tm_fvar {fv_name=field_name; fv_qual=Some (Unresolved_projector candidate)}, (e, Q_Explicit)::rest ->
         (* ToSyntax left an unresolved projector, we have to use type info to disambiguate *)
-        let proceed_with choice =
+        let proceed_with receiver choice =
           match choice with
           | None ->
             raise_error field_name Errors.Fatal_IdentifierNotFound [
@@ -1068,8 +1068,43 @@ and tc_maybe_toplevel_term env (e:term) : ML (term                  (* type-chec
             ]
           | Some choice ->
             let f = S.fv_to_tm choice in
-            let term = S.mk_Tm_app f ((e, Q_Explicit)::rest) top.pos in
+            let term = S.mk_Tm_app f ((receiver, Q_Explicit)::rest) top.pos in
             Inl (tc_term env term)
+        in
+        let constructor_name (rdc:DsEnv.record_or_dc) =
+          lid_of_ids (ns_of_lid rdc.typename @ [rdc.constrname])
+        in
+        let projector (rdc:DsEnv.record_or_dc) i =
+          let constrname = constructor_name rdc in
+          let projname = mk_field_projector_name_from_ident constrname i in
+          let qual = if rdc.is_record then Some (Record_projector (constrname, i)) else None in
+          S.lid_as_fv (set_lid_range projname (range_of_lid field_name)) qual
+        in
+        let find_field (rdc:DsEnv.record_or_dc) =
+          List.tryFind (fun (i, _, _) -> TcUtil.field_name_matches field_name rdc i) rdc.fields
+        in
+        let try_inline_payload (rdc:DsEnv.record_or_dc) =
+          match rdc.fields with
+          | [(i, false, t)] when not rdc.is_record ->
+            (* [t] is open in the type's parameters and universes, so take its
+               head syntactically rather than normalizing it. *)
+            begin match (SS.compress (U.un_uinst (fst (U.head_and_args_full t)))).n with
+            | Tm_fvar payload ->
+              begin match Env.lookup_sigelt env payload.fv_name with
+              | None -> None
+              | Some se ->
+                match U.get_attribute Const.desugar_of_variant_record_lid se.sigattrs with
+                | Some [({n=Tm_constant (Const_string (ctor, _))}, Q_Explicit)]
+                    when ctor = string_of_lid (constructor_name rdc) ->
+                  begin match TcUtil.try_lookup_record_type env payload.fv_name with
+                  | Some record when record.is_record -> Some (projector rdc i, record)
+                  | _ -> None
+                  end
+                | _ -> None
+              end
+            | _ -> None
+            end
+          | _ -> None
         in
         //We have e.f, use the type of e to disambiguate.
         //For a nested projection the application we build reuses this check,
@@ -1089,37 +1124,34 @@ and tc_maybe_toplevel_term env (e:term) : ML (term                  (* type-chec
         match Overload.base_head_fv env (U.comp_result lc) with
         | Some type_name -> (
           match TcUtil.try_lookup_record_type env type_name.fv_name with
-          | None -> proceed_with candidate
+          | None -> proceed_with e candidate
           | Some rdc ->
-            let i =
-              List.tryFind
-                (fun (i, _, _) -> TcUtil.field_name_matches field_name rdc i)
-                rdc.fields
-            in
-            match i with
-            | None -> proceed_with candidate
-            | Some (i, _, _) ->
-              let constrname = FStarC.Ident.lid_of_ids (Ident.ns_of_lid rdc.typename @ [rdc.constrname]) in
-              let projname = mk_field_projector_name_from_ident constrname i in
-              let qual = if rdc.is_record then Some (Record_projector (constrname, i)) else None in
-              let choice =
-                S.lid_as_fv
-                  (Ident.set_lid_range projname (Ident.range_of_lid field_name))
-                  qual
-              in
-              (* A nested projection has already elaborated its application,
-                 and checking it against an expected type would only check its
-                 result, so the check above can be reused. That needs it to
-                 have instantiated implicits as the application's arguments
-                 are ([instantiate_imp]). Other receivers (e.g. record
-                 literals) can use the expected type during elaboration, so
-                 those are checked again. *)
-              match (SS.compress (fst (U.head_and_args_full e))).n with
-              | Tm_fvar {fv_qual=Some (Unresolved_projector _)} when env.instantiate_imp ->
-                Inr (S.fv_to_tm choice, (e, Q_Explicit)::rest, Some checked_receiver)
-              | _ -> proceed_with (Some choice)
+            match try_inline_payload rdc with
+            | Some (unwrap, record) ->
+              (* The field is one of the inline record's: project it from the
+                 payload, which is not the receiver checked above. *)
+              let payload = S.mk_Tm_app (S.fv_to_tm unwrap) [S.as_arg e] e.pos in
+              (match find_field record with
+               | Some (i, _, _) -> proceed_with payload (Some (projector record i))
+               | None -> proceed_with payload None)
+            | None ->
+              match find_field rdc with
+              | None -> proceed_with e candidate
+              | Some (i, _, _) ->
+                let choice = projector rdc i in
+                (* A nested projection has already elaborated its application,
+                   and checking it against an expected type would only check
+                   its result, so the check above can be reused. That needs it
+                   to have instantiated implicits as the application's
+                   arguments are ([instantiate_imp]). Other receivers (e.g.
+                   record literals) can use the expected type during
+                   elaboration, so those are checked again. *)
+                match (SS.compress (fst (U.head_and_args_full e))).n with
+                | Tm_fvar {fv_qual=Some (Unresolved_projector _)} when env.instantiate_imp ->
+                  Inr (S.fv_to_tm choice, (e, Q_Explicit)::rest, Some checked_receiver)
+                | _ -> proceed_with e (Some choice)
           )
-        | None -> proceed_with candidate
+        | None -> proceed_with e candidate
         end
 
       | Tm_fvar {fv_qual=Some (Unresolved_name _)}, _
