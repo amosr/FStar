@@ -195,6 +195,7 @@ let rec term_to_string x : ML string =
           match f.fv_qual with
           | Some (Unresolved_projector _) -> "(Unresolved_projector)"
           | Some (Unresolved_constructor _) -> "(Unresolved_constructor)"
+          | Some (Unresolved_auto_record_update _) -> "(Unresolved_auto_record_update)"
           | _ -> ""
         in
         pref ^ fv_to_string f

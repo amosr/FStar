@@ -133,6 +133,10 @@ let qualify_field_names record_or_dc_lid field_names : ML _ =
     in
     List.rev field_names_rev
 
+type record_update_path =
+  | Record_update_value of term
+  | Record_update_nested of option term & list (lident & record_update_path)
+
 let group_record_update_paths
     (entries:list (list lident & term))
     : ML (list (lident & list (list lident & term))) =
@@ -176,20 +180,22 @@ let rec lower_record_update_paths
     (range:Range.t)
     (base:option term)
     (entries:list (list lident & term))
-    : ML (list (list lident & term)) =
+    : ML (list (lident & record_update_path)) =
   let grouped = group_record_update_paths entries in
-  List.map
+  List.collect
     (fun (field, tails) ->
       let direct, deeper = List.partition (fun (path, _) -> List.isEmpty path) tails in
       match direct, deeper with
-      | [([], value)], [] -> [field], value
+      | _, [] ->
+        (* Repeated assignments to a field are left to the typechecker to
+           report, as for a record without paths. *)
+        List.map (fun (_, value) -> field, Record_update_value value) direct
       | [], _::_ ->
         let nested_base =
           Option.map (fun e -> mk_term (Project (e, field)) range Expr) base
         in
         let nested_fields = lower_record_update_paths range nested_base deeper in
-        let nested = mk_term (Record (nested_base, nested_fields)) range Expr in
-        [field], nested
+        [field, Record_update_nested (nested_base, nested_fields)]
       | _ ->
         let value =
           match direct with
@@ -204,6 +210,49 @@ let rec lower_record_update_paths
         raise_error value Errors.Fatal_SyntaxError
           "Record field paths contain duplicate or overlapping assignments")
     grouped
+
+(* An unresolved record literal or update, to be resolved by the
+   typechecker once type information is available. [auto_rewrap] marks an
+   update generated from a nested field path, which may need to unwrap and
+   rewrap an inline variant record.
+
+   Note, we have to unzip the fields and maintain the field names in the
+   qualifier and the field assignments in the term. This is because the
+   qualifiers intentionally are not meant to contain terms (only lidents, fv
+   etc.). If they did contain terms, then we'd have to substitute in them,
+   close, open etc. which I wanted to avoid. *)
+let mk_unresolved_record_update env (range:Range.t) (auto_rewrap:bool)
+    (base:option S.term) (field_names:list lident) (assignments:list S.term)
+    : ML S.term =
+  let record_opt =
+    if auto_rewrap
+    then None
+    else try_lookup_record_by_field_name_many env field_names
+  in
+  let uc =
+    match record_opt with
+    | None ->
+      { uc_base_term = Some? base;
+        uc_typename = None;
+        uc_fields = field_names }
+    | Some record ->
+      { uc_base_term = Some? base;
+        uc_typename = Some record.typename;
+        uc_fields = qualify_field_names record.typename field_names }
+  in
+  let qual =
+    if auto_rewrap
+    then Unresolved_auto_record_update uc
+    else Unresolved_constructor uc
+  in
+  let head = S.fvar_with_dd (lid_of_path ["__dummy__"] range) (Some qual) in
+  let args = List.map (fun field -> field, S.Q_Explicit) assignments in
+  let args =
+    match base with
+    | None -> args
+    | Some e -> (e, S.Q_Explicit)::args
+  in
+  S.mk_Tm_app head args range
 
 let desugar_disjunctive_pattern annotated_pats when_opt branch : ML _ =
     annotated_pats |> List.map (fun (pat, annots) ->
@@ -1159,6 +1208,36 @@ and desugar_term env e : ML S.term =
     check_no_aq aq;
     t
 
+(* Desugar a record literal or update, with an already desugared [base],
+   whose field paths have been grouped by [lower_record_update_paths]. A
+   nested group becomes an inner update of the field, whose base is a
+   projection from the outer base, generated with [auto_rewrap]. *)
+and desugar_record_update_tree env (range:Range.t) (auto_rewrap:bool)
+    (base:option S.term) (fields:list (lident & record_update_path))
+    : ML (S.term & antiquotations_temp) =
+  let fields, aqs =
+    List.map
+      (fun (field, update) ->
+        let value, aq =
+          match update with
+          | Record_update_value value -> desugar_term_aq env value
+          | Record_update_nested (None, nested_fields) ->
+            desugar_record_update_tree env range false None nested_fields
+          | Record_update_nested (Some nested_base, nested_fields) ->
+            let nested_base, base_aq = desugar_term_aq env nested_base in
+            let value, aq =
+              desugar_record_update_tree env range true (Some nested_base) nested_fields
+            in
+            value, base_aq @ aq
+        in
+        (field, value), aq)
+      fields
+    |> List.unzip
+  in
+  let field_names, assignments = List.unzip fields in
+  mk_unresolved_record_update env range auto_rewrap base field_names assignments,
+  List.flatten aqs
+
 and desugar_typ_aq env e : ML (S.term & antiquotations_temp) =
     let env = Env.set_expect_typ env true in
     desugar_term_maybe_top false env e
@@ -1927,109 +2006,36 @@ and desugar_term_maybe_top (top_level:bool) (env:env_t) (top:term) : ML (S.term 
       raise_error top Errors.Fatal_UnexpectedEmptyRecord "Unexpected empty record"
 
     | Record(eopt, fields) ->
-      (* Record literals have to wait for type information to be fully resolved *)
-      let () =
-        List.iter
-          (fun (path, value) ->
-            if List.isEmpty path then
-              raise_error value Errors.Fatal_SyntaxError
-                "Record field paths cannot be empty")
-          fields
-      in
-      let has_nested_path =
-        List.existsb (fun (path, _) -> List.length path > 1) fields
-      in
-      if has_nested_path then begin
-        begin match eopt with
-        | None ->
-          let grouped = lower_record_update_paths top.range None fields in
-          desugar_term_aq env (mk_term (Record (None, grouped)) top.range Expr)
-        | Some e ->
-          let lower base =
-            let grouped = lower_record_update_paths top.range (Some base) fields in
-            mk_term (Record (Some base, grouped)) top.range Expr
+      (* Record literals have to wait for type information to be fully
+         resolved. A field path [x.y] updates [x] with an inner update of [y]
+         (see [lower_record_update_paths]). *)
+      begin match eopt with
+      | None ->
+        desugar_record_update_tree env top.range false None
+          (lower_record_update_paths top.range None fields)
+      | Some e ->
+        let base, base_aq = desugar_term_aq env e in
+        match (SS.compress base).n with
+        | Tm_name _
+        | Tm_fvar _ ->
+          //no need to hoist
+          let tm, aqs =
+            desugar_record_update_tree env top.range false (Some base)
+              (lower_record_update_paths top.range (Some e) fields)
           in
-          match e.tm with
-          | Var _
-          | Name _ ->
-            desugar_term_aq env (lower e)
-          | _ ->
-            let x = FStarC.Ident.gen e.range in
-            let env', bv_x = push_bv env x in
-            let base = mk_term (Var (lid_of_ids [x])) e.range Expr in
-            let lowered = lower base in
-            let e, base_aq = desugar_term_aq env e in
-            let body, aqs = desugar_term_aq env' lowered in
-            let body = SS.close [S.mk_binder bv_x] body in
-            let lb = mk_lb ([], Inl bv_x, S.tun, e, e.pos) in
-            mk (Tm_let {lbs=(false, [lb]); body}), base_aq@aqs
-        end
-      end else begin
-        let fields = List.map (fun (path, value) -> List.hd path, value) fields in
-        let record_opt =
-          let fns = List.map fst fields in
-          try_lookup_record_by_field_name_many env fns
-        in
-        let fields, aqs =
-          List.map
-            (fun (fn, fval) ->
-              let fval, aq = desugar_term_aq env fval in
-              (fn, fval), aq)
-            fields
-          |> List.unzip
-        in
-        (* Note, we have to unzip the fields and maintain the field
-           names in the qualifier and the field assignments in the term.
-
-           This is because the qualifiers intentionally are not meant to
-           contain terms (only lidents, fv etc.).
-
-           If they did contain terms, then we'd have to substitute in
-           them, close, open etc. which I wanted to avoid.
-        *)
-        let field_names, assignments = List.unzip fields in
-        let args = List.map (fun f -> f, S.Q_Explicit) assignments in
-        let aqs = List.flatten aqs in
-        let uc =
-          match record_opt with
-          | None ->
-            { uc_base_term = Some? eopt;
-              uc_typename = None;
-              uc_fields = field_names }
-          | Some record ->
-            { uc_base_term = Some? eopt;
-              uc_typename = Some record.typename;
-              uc_fields = qualify_field_names record.typename field_names }
-        in
-        let head =
-          let lid = lid_of_path ["__dummy__"] top.range in
-          S.fvar_with_dd lid
-            (Some (Unresolved_constructor uc))
-        in
-        let mk_result args = S.mk_Tm_app head args top.range in
-        begin match eopt with
-        | None -> mk_result args, aqs
-        | Some e ->
-          let e, aq = desugar_term_aq env e in
-          let tm =
-            match (SS.compress e).n with
-            | Tm_name _
-            | Tm_fvar _ ->
-              //no need to hoist
-              mk_result ((e, S.Q_Explicit)::args)
-            | _ ->
-              (* If the base term is not a name, we hoist it *)
-              let x = FStarC.Ident.gen e.pos in
-              let _, bv_x = push_bv env x in
-              let nm = S.bv_to_name bv_x in
-              let body = mk_result ((nm, S.Q_Explicit)::args) in
-              let body = SS.close [S.mk_binder bv_x] body in
-              let lb = mk_lb ([], Inl bv_x, S.tun, e, e.pos) in
-              mk (Tm_let {lbs=(false, [lb]); body})
+          tm, base_aq @ aqs
+        | _ ->
+          (* If the base term is not a name, we hoist it *)
+          let x = FStarC.Ident.gen e.range in
+          let env', bv_x = push_bv env x in
+          let x_tm = mk_term (Var (lid_of_ids [x])) e.range Expr in
+          let body, aqs =
+            desugar_record_update_tree env' top.range false (Some (S.bv_to_name bv_x))
+              (lower_record_update_paths top.range (Some x_tm) fields)
           in
-          tm,
-          aq@aqs
-        end
+          let body = SS.close [S.mk_binder bv_x] body in
+          let lb = mk_lb ([], Inl bv_x, S.tun, base, base.pos) in
+          mk (Tm_let {lbs=(false, [lb]); body}), base_aq @ aqs
       end
 
     | Project(e, f) ->
