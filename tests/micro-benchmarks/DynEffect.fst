@@ -22,6 +22,16 @@ let use_small (x:int) : DynCheck (z:int{small z}) = x
 (* Trivial obligations need no check *)
 let triv (x:nat) : DynCheck int = x
 
+(* Bounded integers: additions use mathematical integers, then check the
+   bounds at the recursive call rather than wrapping on overflow. *)
+type u64 = n:nat { n < pow2 64 }
+
+let sumupto (upto:u64) : DynCheck u64 =
+  let rec loop (acc:u64) (n:u64) : DynCheck u64 =
+    if n < upto then loop (acc + n) (n + 1) else acc
+  in
+  loop 0 0
+
 (* Machine integers: the precondition of [+] (no overflow) mentions the
    result of the effectful recursive call. *)
 module U32 = FStar.UInt32
