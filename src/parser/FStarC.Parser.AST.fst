@@ -611,9 +611,9 @@ let rec term_to_string (x:term) : ML string = match x.tm with
     let s = if flag then "$:" else "<:" in
     Format.fmt4 "(%s %s %s by %s)" (t1|> term_to_string) s (t2|> term_to_string) (tac |> term_to_string)
   | Record(Some e, fields) ->
-    Format.fmt2 "{%s with %s}" (e|> term_to_string) (to_string_l " " (fun (l,e) -> Format.fmt2 "%s=%s" ((string_of_lid l)) (e|> term_to_string)) fields)
+    Format.fmt2 "{%s with %s}" (e|> term_to_string) (to_string_l " " (fun (p,e) -> Format.fmt2 "%s=%s" (to_string_l "." string_of_lid p) (e|> term_to_string)) fields)
   | Record(None, fields) ->
-    Format.fmt1 "{%s}" (to_string_l " " (fun (l,e) -> Format.fmt2 "%s=%s" ((string_of_lid l)) (e|> term_to_string)) fields)
+    Format.fmt1 "{%s}" (to_string_l " " (fun (p,e) -> Format.fmt2 "%s=%s" (to_string_l "." string_of_lid p) (e|> term_to_string)) fields)
   | Project(e,l) ->
     Format.fmt2 "%s.%s" (e|> term_to_string) ((string_of_lid l))
   | Product([], t) ->
@@ -1084,7 +1084,7 @@ let rec pp_term (t:term) : ML document =
       ctor "Ascribed" [pp_term t1; pp_term t2; pp_opt_term t3_opt; doc_of_string (show b)]
   | Record (t_opt, fields) ->
       let pp_opt_term = function None -> doc_of_string "None" | Some t -> pp_term t in
-      let pp_field (l, t) = ctor "Field" [pp l; pp_term t] in
+      let pp_field (p, t) = ctor "Field" [pp_list' pp p; pp_term t] in
       ctor "Record" [pp_opt_term t_opt; pp_list' pp_field fields]
   | Project (t, l) ->
       ctor "Project" [pp_term t; pp l]

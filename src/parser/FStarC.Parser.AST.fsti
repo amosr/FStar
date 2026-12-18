@@ -72,7 +72,7 @@ type term' =
                       & option match_returns_annotation & list branch
   | TryWith   of term & list branch
   | Ascribed  of term & term & option term & bool  (* bool says whether equality ascription $: *)
-  | Record    of option term & list (lid & term)
+  | Record    of option term & list (list lid & term)
   | Project   of term & lid
   | Product   of list binder & term                (* function space *)
   | Sum       of list (either binder term) & term (* dependent tuple *)
