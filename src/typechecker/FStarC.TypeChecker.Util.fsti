@@ -134,6 +134,12 @@ val monadic_annot_typ: typ -> ML typ
 val maybe_lift: env -> term -> lident -> lident -> typ -> ML term
 val maybe_monadic: env -> term -> lident -> typ -> ML term
 
+(* The [DYNCHECK] effect of dynamically-checked obligations, see ulib/FStar.DynCheck.fsti *)
+val is_dyn_comp : comp -> bool
+(* In [DYNCHECK] mode, a runtime check of a precondition [squash phi] that is not
+   trivially satisfied: the check, its [DYNCHECK] computation type, and a guard. *)
+val maybe_dyn_require : env -> Range.t -> typ -> ML (option (term & comp & guard_t))
+
 val maybe_coerce_lc : env -> term -> comp -> typ -> ML (term & comp & guard_t)
 
 (* The type [t] a computation [lc] is checked against, refined, when [lc] is
