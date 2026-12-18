@@ -359,6 +359,7 @@ and fv_qual =
   | Record_ctor of lident & list ident         (* the type of the record being constructed and its (unmangled) fields in order *)
   | Unresolved_projector of option fv          (* ToSyntax's best guess at what the projector is (based only on scoping rules) *)
   | Unresolved_constructor of unresolved_constructor (* ToSyntax's best guess at what the constructor is (based only on scoping rules) *)
+  | Unresolved_auto_record_update of unresolved_constructor (* A record update generated from a nested field path; may unwrap and rewrap an inline variant record. *)
   | Unresolved_name of list fv                 (* Type-based overloading: the *alternatives* to this name, in scope order.
                                                   The fv carrying this qualifier is already the answer ToSyntax would have
                                                   given without overloading, i.e. the first candidate in scope order, so

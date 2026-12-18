@@ -133,6 +133,10 @@ let qualify_field_names record_or_dc_lid field_names : ML _ =
     in
     List.rev field_names_rev
 
+type record_update_path =
+  | Record_update_value of term
+  | Record_update_nested of option term & list (lident & record_update_path)
+
 let group_record_update_paths
     (entries:list (list lident & term))
     : ML (list (lident & list (list lident & term))) =
@@ -176,20 +180,19 @@ let rec lower_record_update_paths
     (range:Range.t)
     (base:option term)
     (entries:list (list lident & term))
-    : ML (list (list lident & term)) =
+    : ML (list (lident & record_update_path)) =
   let grouped = group_record_update_paths entries in
   List.map
     (fun (field, tails) ->
       let direct, deeper = List.partition (fun (path, _) -> List.isEmpty path) tails in
       match direct, deeper with
-      | [([], value)], [] -> [field], value
+      | [([], value)], [] -> field, Record_update_value value
       | [], _::_ ->
         let nested_base =
           Option.map (fun e -> mk_term (Project (e, field)) range Expr) base
         in
         let nested_fields = lower_record_update_paths range nested_base deeper in
-        let nested = mk_term (Record (nested_base, nested_fields)) range Expr in
-        [field], nested
+        field, Record_update_nested (nested_base, nested_fields)
       | _ ->
         let value =
           match direct with
@@ -1939,37 +1942,91 @@ and desugar_term_maybe_top (top_level:bool) (env:env_t) (top:term) : ML (S.term 
       let has_nested_path =
         List.existsb (fun (path, _) -> List.length path > 1) fields
       in
+      let mk_unresolved_record_update env auto_rewrap base field_names assignments =
+        let record_opt =
+          if auto_rewrap
+          then None
+          else try_lookup_record_by_field_name_many env field_names
+        in
+        let uc =
+          match record_opt with
+          | None ->
+            { uc_base_term = Some? base;
+              uc_typename = None;
+              uc_fields = field_names }
+          | Some record ->
+            { uc_base_term = Some? base;
+              uc_typename = Some record.typename;
+              uc_fields = qualify_field_names record.typename field_names }
+        in
+        let qual =
+          if auto_rewrap
+          then Unresolved_auto_record_update uc
+          else Unresolved_constructor uc
+        in
+        let lid = lid_of_path ["__dummy__"] top.range in
+        let head = S.fvar_with_dd lid (Some qual) in
+        let args = List.map (fun field -> field, None) assignments in
+        let args =
+          match base with
+          | None -> args
+          | Some e -> (e, None)::args
+        in
+        S.mk_Tm_app head args top.range
+      in
       if has_nested_path then begin
+        let rec desugar_record_update_tree env auto_rewrap base fields
+            : ML (S.term & antiquotations_temp) =
+          let fields, aqs =
+            List.map
+              (fun (field, update) ->
+                let value, aq =
+                  match update with
+                  | Record_update_value value -> desugar_term_aq env value
+                  | Record_update_nested (nested_base, nested_fields) ->
+                    desugar_record_update_tree env (Some? nested_base)
+                      nested_base nested_fields
+                in
+                (field, value), aq)
+              fields
+            |> List.unzip
+          in
+          let field_names, assignments = List.unzip fields in
+          let base, base_aq =
+            match base with
+            | None -> None, []
+            | Some e ->
+              let e, aq = desugar_term_aq env e in
+              (* The base for a generated inner update is a projection from
+                 the outer base, which the caller has already hoisted. *)
+              Some e, aq
+          in
+          mk_unresolved_record_update env auto_rewrap base field_names assignments,
+          base_aq @ List.flatten aqs
+        in
         begin match eopt with
         | None ->
           let grouped = lower_record_update_paths top.range None fields in
-          desugar_term_aq env (mk_term (Record (None, grouped)) top.range Expr)
+          desugar_record_update_tree env false None grouped
         | Some e ->
-          let lower base =
-            let grouped = lower_record_update_paths top.range (Some base) fields in
-            mk_term (Record (Some base, grouped)) top.range Expr
-          in
           match e.tm with
           | Var _
           | Name _ ->
-            desugar_term_aq env (lower e)
+            let grouped = lower_record_update_paths top.range (Some e) fields in
+            desugar_record_update_tree env false (Some e) grouped
           | _ ->
             let x = FStarC.Ident.gen e.range in
             let env', bv_x = push_bv env x in
             let base = mk_term (Var (lid_of_ids [x])) e.range Expr in
-            let lowered = lower base in
+            let grouped = lower_record_update_paths top.range (Some base) fields in
             let e, base_aq = desugar_term_aq env e in
-            let body, aqs = desugar_term_aq env' lowered in
+            let body, aqs = desugar_record_update_tree env' false (Some base) grouped in
             let body = SS.close [S.mk_binder bv_x] body in
             let lb = mk_lb ([], Inl bv_x, S.tun, e, e.pos) in
             mk (Tm_let {lbs=(false, [lb]); body}), base_aq@aqs
         end
       end else begin
         let fields = List.map (fun (path, value) -> List.hd path, value) fields in
-        let record_opt =
-          let fns = List.map fst fields in
-          try_lookup_record_by_field_name_many env fns
-        in
         let fields, aqs =
           List.map
             (fun (fn, fval) ->
@@ -1988,27 +2045,10 @@ and desugar_term_maybe_top (top_level:bool) (env:env_t) (top:term) : ML (S.term 
            them, close, open etc. which I wanted to avoid.
         *)
         let field_names, assignments = List.unzip fields in
-        let args = List.map (fun f -> f, None) assignments in
         let aqs = List.flatten aqs in
-        let uc =
-          match record_opt with
-          | None ->
-            { uc_base_term = Some? eopt;
-              uc_typename = None;
-              uc_fields = field_names }
-          | Some record ->
-            { uc_base_term = Some? eopt;
-              uc_typename = Some record.typename;
-              uc_fields = qualify_field_names record.typename field_names }
-        in
-        let head =
-          let lid = lid_of_path ["__dummy__"] top.range in
-          S.fvar_with_dd lid
-            (Some (Unresolved_constructor uc))
-        in
-        let mk_result args = S.mk_Tm_app head args top.range in
         begin match eopt with
-        | None -> mk_result args, aqs
+        | None ->
+          mk_unresolved_record_update env false None field_names assignments, aqs
         | Some e ->
           let e, aq = desugar_term_aq env e in
           let tm =
@@ -2016,13 +2056,15 @@ and desugar_term_maybe_top (top_level:bool) (env:env_t) (top:term) : ML (S.term 
             | Tm_name _
             | Tm_fvar _ ->
               //no need to hoist
-              mk_result ((e, None)::args)
+              mk_unresolved_record_update env false (Some e) field_names assignments
             | _ ->
               (* If the base term is not a name, we hoist it *)
               let x = FStarC.Ident.gen e.pos in
               let _, bv_x = push_bv env x in
               let nm = S.bv_to_name bv_x in
-              let body = mk_result ((nm, None)::args) in
+              let body =
+                mk_unresolved_record_update env false (Some nm) field_names assignments
+              in
               let body = SS.close [S.mk_binder bv_x] body in
               let lb = mk_lb ([], Inl bv_x, S.tun, e, e.pos) in
               mk (Tm_let {lbs=(false, [lb]); body})

@@ -352,6 +352,8 @@ and ser_fv_qual (w:writer) (q:fv_qual) : ML unit =
   | Unresolved_constructor uc ->
     write_tag w 4uy; ser w uc.uc_base_term; ser w uc.uc_typename; ser w uc.uc_fields
   | Unresolved_name fvs -> write_tag w 5uy; ser_list ser_fv w fvs
+  | Unresolved_auto_record_update uc ->
+    write_tag w 6uy; ser w uc.uc_base_term; ser w uc.uc_typename; ser w uc.uc_fields
 
 and ser_binder (w:writer) (b:binder) : ML unit =
   ser_bv w b.binder_bv;
@@ -561,6 +563,11 @@ and deser_fv_qual (r:reader) : ML fv_qual =
     let uc_fields : list lident = deser r in
     Unresolved_constructor {uc_base_term; uc_typename; uc_fields}
   | 5uy -> Unresolved_name (deser_list deser_fv r)
+  | 6uy ->
+    let uc_base_term : bool = deser r in
+    let uc_typename : option lident = deser r in
+    let uc_fields : list lident = deser r in
+    Unresolved_auto_record_update {uc_base_term; uc_typename; uc_fields}
   | t -> bad_tag "fv_qual" t
 
 and deser_binder (r:reader) : ML binder =

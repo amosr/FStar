@@ -953,87 +953,10 @@ and tc_maybe_toplevel_term env (e:term) : ML (term                  (* type-chec
         end
 
       | Tm_fvar {fv_qual=Some (Unresolved_constructor uc)}, args ->
-        (* ToSyntax left an unresolved constructor, we have to use type info to disambiguate *)
-        let base_term, uc_fields =
-          let base_term, fields =
-            if uc.uc_base_term
-            then match args with
-                 | (b, _)::rest -> Some b, rest
-                 | _ -> failwith "Impossible"
-            else None, args
-          in
-          if List.length uc.uc_fields <> List.length fields
-          then raise_error top Errors.Fatal_IdentifierNotFound
-                 (Format.fmt2 "Could not resolve constructor; expected %s fields but only found %s"
-                                  (show <| List.length uc.uc_fields)
-                                  (show <| List.length fields))
-          else (
-            base_term, List.zip uc.uc_fields (List.map fst fields)
-          )
-        in
-        let (rdc, constrname, constructor), topt =
-          let fallback env =
-            match base_term with
-            | Some e ->
-              //Otherwise, if we have an {e with ...}, compute the type of e and use it
-              //(there's no expected type anyway from the context, so no need to clear it check e)
-              let _, lc, _ = tc_term env e in
-              TcUtil.find_record_or_dc_from_head_fv env (TcUtil.head_fv_of_typ env (U.comp_result lc)) uc top.pos, Some (Inr (U.comp_result lc))
+        tc_unresolved_constructor env top uc args false
 
-            | None ->
-              //Otherwise, no type info here, use what ToSyntax decided
-              TcUtil.find_record_or_dc_from_head_fv env None uc top.pos, None
-          in
-          match Env.expected_typ env with
-          | Some (t, _) -> (
-            match TcUtil.head_fv_of_typ env t with
-            | None ->
-              fallback (Env.clear_expected_typ env |> fst) //no head fv, fallback
-            | hfv ->
-              //first, prefer the expected type from the context, if any
-              TcUtil.find_record_or_dc_from_head_fv env hfv uc top.pos, Some (Inl t)
-          )
-
-          | None -> fallback env
-        in
-        let rdc : DsEnv.record_or_dc = rdc in //for type-based disambiguation of rdc projectors below
-        let open FStarC.Pprint in
-        (if Some? (Env.expected_typ env) && not rdc.is_record then
-          let rdc_field_names = List.map (fun (i, _, _) -> Ident.string_of_id i) rdc.fields in
-          let bad_field = List.tryFind (fun i -> not (List.existsb (fun f -> f = Ident.string_of_id (Ident.ident_of_lid i)) rdc_field_names)) uc.uc_fields in
-          match bad_field with
-          | Some f ->
-            raise_error top Errors.Error_CannotResolveRecord [
-              text "Expected an expression of type" ^/^ pp (fst (Some?.v (Env.expected_typ env)));
-              text "Type" ^/^ pp rdc.typename ^/^ text "is not declared as a record type;" ^/^
-              text "field" ^/^ pp f ^/^ text "is not valid for this type.";
-            ]
-          | None -> ());
-        let constructor = S.fv_to_tm constructor in
-        let mk_field_projector i x =
-            let projname = mk_field_projector_name_from_ident constrname i in
-            let qual = if rdc.is_record then Some (Record_projector (constrname, i)) else None in
-            let candidate = S.fvar (Ident.set_lid_range projname x.pos) qual in
-            S.mk_Tm_app candidate [(x, None)] x.pos
-        in
-        let args =
-            TcUtil.make_record_fields_in_order env uc topt
-              rdc
-              uc_fields
-              (fun field_name is_imp ->
-                match base_term with
-                | Some x -> Some (mk_field_projector field_name x)
-                | None when is_imp ->
-                  (* We're missing an implicit field, use a wildcard. *)
-                  Some S.tun
-                | None -> None)
-              top.pos
-        in
-        (* First, apply the constructor to as many wildcards as it has parameters. Otherwise,
-           if its first field is implicit, we would construct a bad application. *)
-        let term = S.mk_Tm_app constructor (List.map (fun _ -> S.iarg S.tun) rdc.parms) top.pos in
-        let term = S.mk_Tm_app term (List.map (fun (a, is_imp) -> a, as_aqual_implicit is_imp) args) top.pos in
-        Inl (tc_term env term)
+      | Tm_fvar {fv_qual=Some (Unresolved_auto_record_update uc)}, args ->
+        tc_unresolved_constructor env top uc args true
 
       | Tm_fvar {fv_name=field_name; fv_qual=Some (Unresolved_projector candidate)}, (e, None)::rest ->
         (* ToSyntax left an unresolved projector, we have to use type info to disambiguate *)
@@ -1202,6 +1125,158 @@ and tc_maybe_toplevel_term env (e:term) : ML (term                  (* type-chec
 
   | Tm_let {lbs=(true, _)} ->
     check_inner_let_rec env top
+
+and tc_unresolved_constructor env top uc args auto_rewrap : ML _ =
+  (* ToSyntax left an unresolved constructor, we have to use type info to disambiguate *)
+  let base_term, uc_fields =
+    let base_term, fields =
+      if uc.uc_base_term
+      then match args with
+           | (b, _)::rest -> Some b, rest
+           | _ -> failwith "Impossible"
+      else None, args
+    in
+    if List.length uc.uc_fields <> List.length fields
+    then raise_error top Errors.Fatal_IdentifierNotFound
+           (Format.fmt2 "Could not resolve constructor; expected %s fields but only found %s"
+                            (show <| List.length uc.uc_fields)
+                            (show <| List.length fields))
+    else (
+      base_term, List.zip uc.uc_fields (List.map fst fields)
+    )
+  in
+  let (rdc, constrname, constructor), topt =
+    let fallback env =
+      match base_term with
+      | Some e ->
+        //Otherwise, if we have an {e with ...}, compute the type of e and use it
+        //(there's no expected type anyway from the context, so no need to clear it check e)
+        let _, lc, _ = tc_term env e in
+        TcUtil.find_record_or_dc_from_head_fv env (TcUtil.head_fv_of_typ env (U.comp_result lc)) uc top.pos, Some (Inr (U.comp_result lc))
+
+      | None ->
+        //Otherwise, no type info here, use what ToSyntax decided
+        TcUtil.find_record_or_dc_from_head_fv env None uc top.pos, None
+    in
+    match Env.expected_typ env with
+    | Some (t, _) -> (
+      match TcUtil.head_fv_of_typ env t with
+      | None ->
+        fallback (Env.clear_expected_typ env |> fst) //no head fv, fallback
+      | hfv ->
+        //first, prefer the expected type from the context, if any
+        TcUtil.find_record_or_dc_from_head_fv env hfv uc top.pos, Some (Inl t)
+    )
+
+    | None -> fallback env
+  in
+  let rdc : DsEnv.record_or_dc = rdc in //for type-based disambiguation of rdc projectors below
+  let open FStarC.Pprint in
+  (if not auto_rewrap && Some? (Env.expected_typ env) && not rdc.is_record then
+    let rdc_field_names = List.map (fun (i, _, _) -> Ident.string_of_id i) rdc.fields in
+    let bad_field = List.tryFind (fun i -> not (List.existsb (fun f -> f = Ident.string_of_id (Ident.ident_of_lid i)) rdc_field_names)) uc.uc_fields in
+    match bad_field with
+    | Some f ->
+      raise_error top Errors.Error_CannotResolveRecord [
+        text "Expected an expression of type" ^/^ pp (fst (Some?.v (Env.expected_typ env)));
+        text "Type" ^/^ pp rdc.typename ^/^ text "is not declared as a record type;" ^/^
+        text "field" ^/^ pp f ^/^ text "is not valid for this type.";
+      ]
+    | None -> ());
+  let constructor_name (rdc:DsEnv.record_or_dc) =
+    lid_of_ids (ns_of_lid rdc.typename @ [rdc.constrname])
+  in
+  let constructor = S.fv_to_tm constructor in
+  let mk_field_projector (rdc:DsEnv.record_or_dc) constrname i x =
+      let projname = mk_field_projector_name_from_ident constrname i in
+      let qual = if rdc.is_record then Some (Record_projector (constrname, i)) else None in
+      let candidate = S.fvar (Ident.set_lid_range projname x.pos) qual in
+      S.mk_Tm_app candidate [(x, None)] x.pos
+  in
+  let try_inline_payload (rdc:DsEnv.record_or_dc) =
+    match rdc.fields with
+    | [(i, false, t)] when not rdc.is_record ->
+      begin match Overload.base_head_fv env t with
+      | None -> None
+      | Some payload ->
+        begin match Env.lookup_sigelt env payload.fv_name with
+        | None -> None
+        | Some se ->
+          match U.get_attribute Const.desugar_of_variant_record_lid se.sigattrs with
+          | Some [({n=Tm_constant (Const_string (ctor, _))}, None)]
+              when ctor = string_of_lid (constructor_name rdc) ->
+            begin match TcUtil.try_lookup_record_type env payload.fv_name with
+            | Some record when record.is_record -> Some (i, payload, record)
+            | _ -> None
+            end
+          | _ -> None
+        end
+      end
+    | _ -> None
+  in
+  let base_type_name =
+    match base_term with
+    | None -> None
+    | Some base ->
+      match speculate_base env base with
+      | Overload.Base_rigid fv -> Some fv.fv_name
+      | _ -> None
+  in
+  let base_rdc =
+    Option.bind base_type_name (TcUtil.try_lookup_record_type env)
+  in
+  let target_rdc, target_name, target_constructor, target_typename, rewrap
+      : DsEnv.record_or_dc & lident & S.term & lident & option (DsEnv.record_or_dc & S.term) =
+    match auto_rewrap, try_inline_payload rdc, base_rdc with
+    | true, Some (_, payload, _), Some _ ->
+      if not (match base_type_name with
+        | Some base_type_name -> Ident.lid_equals base_type_name rdc.typename
+        | None -> false)
+      then rdc, constrname, constructor, rdc.typename, None
+      else
+      let payload_rdc, payload_name, payload_constructor =
+        TcUtil.find_record_or_dc_from_head_fv env (Some payload) uc top.pos
+      in
+      payload_rdc, payload_name, S.fv_to_tm payload_constructor,
+      payload.fv_name, Some (rdc, constructor)
+    | _ -> rdc, constrname, constructor, rdc.typename, None
+  in
+  let base_term =
+    match base_term, base_rdc, try_inline_payload (Option.dflt rdc base_rdc) with
+    | Some base, Some base_rdc, Some (payload_i, payload, _)
+        when Ident.lid_equals payload.fv_name target_typename ->
+      Some (mk_field_projector base_rdc (constructor_name base_rdc) payload_i base)
+    | _ -> base_term
+  in
+  let args =
+      TcUtil.make_record_fields_in_order env uc topt
+        target_rdc
+        uc_fields
+        (fun field_name is_imp ->
+          match base_term with
+          | Some x -> Some (mk_field_projector target_rdc target_name field_name x)
+          | None when is_imp ->
+            (* We're missing an implicit field, use a wildcard. *)
+            Some S.tun
+          | None -> None)
+        top.pos
+  in
+  (* First, apply the constructor to as many wildcards as it has parameters. Otherwise,
+     if its first field is implicit, we would construct a bad application. *)
+  let term = S.mk_Tm_app target_constructor (List.map (fun _ -> S.iarg S.tun) target_rdc.parms) top.pos in
+  let term = S.mk_Tm_app term (List.map (fun (a, is_imp) -> a, as_aqual_implicit is_imp) args) top.pos in
+  let term =
+    match rewrap with
+    | None -> term
+    | Some (variant_rdc, variant_ctor) ->
+      let variant_term =
+        S.mk_Tm_app variant_ctor
+          (List.map (fun _ -> S.iarg S.tun) variant_rdc.parms)
+          top.pos
+      in
+      S.mk_Tm_app variant_term [term, None] top.pos
+  in
+  Inl (tc_term env term)
 
 and tc_match (env : Env.env) (top : term) : ML (term & comp & guard_t) =
 

@@ -232,7 +232,8 @@ fields. Here's an example.
   ``w.x`` means ``(Wrap?._0 w).x``. Dot notation looks only at the
   payload's fields, even for ``w._0``. Use ``Wrap?._0 w`` to get the
   entire payload. This does not apply to a constructor that takes a
-  separately declared record type.
+  separately declared record type. Nested record updates can also
+  cross these payloads; the outer constructor remains explicit.
 
 * Records also support the ``with`` notation to construct a new record
   whose fields are the same as the old record, except for those fields

@@ -35,3 +35,24 @@ let project_named_payload (p:plain) : named_payload = p._0
 
 [@@expect_failure [189]]
 let project_plain (p:plain) : int = p.count
+
+type leaf = | Leaf { value : int; keep : bool }
+type child = | Child { leaf : leaf; keep : bool }
+type parent = | Parent { child : child; keep : bool }
+
+let update_nested_variant (p:parent) : parent =
+  Parent { p with child.leaf.value = 42 }
+
+let update_explicit_payload (p:parent) : parent =
+  Parent { (Parent?._0 p) with child.leaf.value = 43 }
+
+let update_nested_ok (p:parent) : Lemma
+  (let a = update_nested_variant p in
+   let b = update_explicit_payload p in
+   (Leaf?._0 (Child?._0 a.child).leaf).value == 42 /\
+   (Leaf?._0 (Child?._0 a.child).leaf).keep == (Leaf?._0 (Child?._0 p.child).leaf).keep /\
+   (Child?._0 a.child).keep == (Child?._0 p.child).keep /\
+   (Leaf?._0 (Child?._0 b.child).leaf).value == 43 /\
+   (Leaf?._0 (Child?._0 b.child).leaf).keep == (Leaf?._0 (Child?._0 p.child).leaf).keep /\
+   (Child?._0 b.child).keep == (Child?._0 p.child).keep)
+= ()
