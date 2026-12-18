@@ -807,8 +807,22 @@ and record_term (ps:pstate) : ML term =
 and simpleDef (ps:pstate) : ML (list lident & term) =
   let i0 = !ps.idx in
   let lid = qlidentOrOperator ps in
-  if accept ps EQUALS then ([lid], p_noSeqTerm ps)
-  else ([lid], mk_term (Var (lid_of_ids [ident_of_lid lid])) (loc ps i0) Un)
+  let rec rest () : ML (list lident) =
+    let k1 = peek_kind_n ps 1 in
+    if is ps DOT && (k1 = IDENT || k1 = NAME) then begin
+      ignore (advance ps);
+      let lid = p_qlident ps in
+      lid :: rest ()
+    end else []
+  in
+  match rest () with
+  | [] ->
+    if accept ps EQUALS then ([lid], p_noSeqTerm ps)
+    else ([lid], mk_term (Var (lid_of_ids [ident_of_lid lid])) (loc ps i0) Un)
+  | lids ->
+    (* Field paths have no punned form *)
+    ignore (expect ps EQUALS);
+    (lid :: lids, p_noSeqTerm ps)
 
 (* onlyTrailingTerm *)
 and only_trailing (ps:pstate) : ML term =
