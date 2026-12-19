@@ -19,8 +19,17 @@ let in_range (x:int) : Dyn (z:int{z >= 0 && z < 10}) = x
 let small (x:int) : prop = x < 100
 let use_small (x:int) : Dyn (z:int{small z}) = x
 
-[@@expect_failure [12]]
 let prop_and (x:int) : Dyn (z:int{z >= 0 /\ z < 10}) = x
+
+type u48 = n:nat { n < pow2 48 }
+let as_u48 (x:int) : Dyn u48 = x
+
+let even_nat (n:nat) : Tot bool = n % 2 = 0
+type even = n:nat { even_nat n }
+let as_even (x:int) : Dyn even = x
+
+let require_range (x:int) : Tot unit (requires x >= 0 /\ x < 10) = ()
+let call_range (x:int) : Dyn unit = require_range x
 
 [@@expect_failure [12]]
 let prop_eq (x:int) : Dyn (z:int{z == 0}) = x
@@ -55,6 +64,8 @@ let sumupto (upto:u64) : Dyn u64 =
 
 (* An undecidable obligation is an error *)
 let p (x:int) : prop = forall (y:int). y * y >= x
+[@@expect_failure [12]]
+let mixed (x:int) : Dyn (z:int{z >= 0 /\ p z}) = x
 [@@expect_failure [12]]
 let undecidable (x:int) : Dyn (z:int{p z}) = x
 

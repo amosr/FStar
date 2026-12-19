@@ -1964,13 +1964,17 @@ let dyn_obligation_is_trivial env (phi:term) : ML bool =
   Env.is_trivial_guard_formula
     (Rel.simplify_guard ({ env with admit = false }) (Env.guard_of_guard_formula (NonTrivial phi)))
 
-(* Recover [b] from a proposition definitionally equal to [b2t b]. *)
+(* Recover a boolean check from embedded booleans and their conjunctions. *)
 let rec dyn_decide env (phi:term) : ML (option term) =
   let phi = N.normalize [Env.Beta] env phi |> U.unascribe |> U.unmeta in
   let hd, args = U.head_and_args_full phi in
   let hd = U.un_uinst hd in
   match args with
   | [(b, _)] when U.is_fvar C.b2t_lid hd -> Some b
+  | [(left, _); (right, _)] when U.is_fvar C.and_lid hd ->
+    (match dyn_decide env left, dyn_decide env right with
+     | Some left, Some right -> Some (U.mk_and left right)
+     | _ -> None)
   | _ ->
     (* E.g. a user-defined predicate: look through its definition. *)
     match N.unfold_head_once env phi with
@@ -1980,7 +1984,7 @@ let rec dyn_decide env (phi:term) : ML (option term) =
 let dyn_not_boolean (#a:Type) (env:Env.env) (phi:term) : ML a =
   raise_error env Errors.Error_TypeError [
     text "This obligation of a" ^/^ pp C.effect_Dyn_lid ^/^
-      text "computation did not simplify away. A runtime check requires a proposition of the form b2t b for a total boolean b:";
+      text "computation did not simplify away. A runtime check requires a boolean proposition or a conjunction of boolean propositions:";
     pp phi;
   ]
 

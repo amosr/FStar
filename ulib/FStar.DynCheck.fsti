@@ -8,9 +8,10 @@ module FStar.DynCheck
 /// alone -- refinements of expected types and preconditions of callees -- are
 /// not sent to the SMT solver. Instead, each one is compiled to a runtime
 /// boolean test that raises [Dyn_check_failed] if it fails. Such an
-/// obligation must reduce to [b2t b] for a total boolean [b]. Use boolean
-/// operators such as [&&], [||] and [=] rather than propositional connectives
-/// or equality ([/\], [\/], [==]). Other obligations are rejected.
+/// obligation must reduce to [b2t b] for a total boolean [b], or a conjunction
+/// of such propositions. Use boolean operators such as [&&], [||] and [=]
+/// rather than propositional disjunction or equality ([\/], [==]).
+/// Other obligations are rejected.
 ///
 /// Like [EXN], these computations may call [Div], [NDET] and [EXN] code.
 
