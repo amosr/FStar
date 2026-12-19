@@ -2196,13 +2196,7 @@ let desugar_plugin_codegen () : ML unit =
          step has the checking step's output in hand and says so.  Stripping
          only the source extension left the module called
          [CanonCommSemiring.fst.checked]. *)
-      let path =
-        match Find.relative_source_path f with
-        | Some path -> path
-        | None -> Filepath.basename f
-      in
-      let path = Util.replace_char (Util.replace_char path '\\' '.') '/' '.' in
-      path
+      Find.module_path_of_file f
       |> drop ".checked" |> drop ".fsti" |> drop ".fst"
       |> Target.split_target |> fst
     in
