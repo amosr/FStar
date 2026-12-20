@@ -120,3 +120,37 @@ unopteq type higher_unopteq : Type u#1 = | Higher : higher_unopteq -> higher_uno
 [@@expect_failure]
 unopteq type mutual_a = | MA : mutual_b -> mutual_a
 and mutual_b = | MB : mutual_a -> mutual_b
+
+(*
+ * hasEq of an inductive whose soundness condition holds syntactically:
+ * fields of parameter types, of other inductives applied to them, through
+ * abbreviations, and recursive occurrences, directly or nested.
+ *)
+type he_u (a:Type) = | HeU : x:option a -> y:list a -> he_u a
+let _ = assert (hasEq (he_u int))
+
+let he_int = int
+type he_ab = | HeAB : he_int -> he_ab
+let _ = assert (hasEq he_ab)
+
+type he_pr (a:Type) (b:Type) = | HePr : a -> b -> nat -> he_pr a b
+let _ = assert (hasEq (he_pr bool string))
+
+type he_tree (a:Type) = | HeLeaf : he_tree a | HeNode : he_tree a -> a -> he_tree a -> he_tree a
+let _ = assert (hasEq (he_tree int))
+
+type he_rose (a:Type) = | HeRose : a -> list (he_rose a) -> he_rose a
+let _ = assert (hasEq (he_rose int))
+
+(* ... and where it does not: a field of function type, or of a noeq type,
+   and an instance at a type without decidable equality. *)
+[@@expect_failure [19]]
+type he_fn (a:Type) = | HeFn : (a -> a) -> he_fn a
+
+noeq type he_nf = | HeNF : f:(int -> int) -> he_nf
+[@@expect_failure [19]]
+type he_uses_nf = | HeUNF : he_nf -> he_uses_nf
+
+type he_box (a:Type) = | HeBox : a -> he_box a
+[@@expect_failure [19]]
+let _ = assert (hasEq (he_box (int -> int)))
