@@ -1946,8 +1946,8 @@ let string_lit (s:string) : ML string =
   | None ->
     let n = alloc_name ("cherry_lit_" ^ lit_hint s ^ stable_hash s) in
     HashTable.add !string_lits s n;
-    string_lit_defs := !string_lit_defs @
-      ["CHERRY_STRING_LIT(" ^ n ^ ", \"" ^ escape s ^ "\");\n"];
+    string_lit_defs := ("CHERRY_STRING_LIT(" ^ n ^ ", \"" ^ escape s ^ "\");\n") ::
+      !string_lit_defs;
     n
 
 (* Cherry: an integer literal that is not a small integer on every target is
@@ -1967,9 +1967,9 @@ let int_lit (v:int) : ML string =
       let n = alloc_name ("cherry_intlit_" ^ (if v < 0 then "m" ^ show (- v) else show v)) in
       HashTable.add !int_lits (show v) n;
       let ds = limbs (if v < 0 then - v else v) in
-      string_lit_defs := !string_lit_defs @
-        ["CHERRY_INT_LIT(" ^ n ^ ", " ^ (if v < 0 then "1" else "0") ^ ", " ^
-         show (List.length ds) ^ ", " ^ String.concat ", " ds ^ ");\n"];
+      string_lit_defs := ("CHERRY_INT_LIT(" ^ n ^ ", " ^ (if v < 0 then "1" else "0") ^ ", " ^
+         show (List.length ds) ^ ", " ^ String.concat ", " ds ^ ");\n") ::
+        !string_lit_defs;
       n in
   if v < 4611686018427387904 && v >= - 4611686018427387904
   then "CHERRY_INT_WIDE(INT64_C(" ^ show v ^ "), " ^ n ^ ")"
@@ -2569,18 +2569,23 @@ let postfix_text (d:c_expression) : string =
    wants the pointer takes its address. *)
 let scope : ref (list (string & (c_expression & bool))) = mk_ref []
 let declared : ref (HashTable.t string bool) = mk_ref (HashTable.create 0)
+let next_name_suffix : ref (HashTable.t string int) = mk_ref (HashTable.create 0)
 
 let reset_scope () : ML unit =
-  scope := []; declared := HashTable.create 20
+  scope := [];
+  declared := HashTable.create 20;
+  next_name_suffix := HashTable.create 20
 
 (* A name no local of the definition being printed has, nor any global. *)
 let reserve_name (base:string) : ML string =
-  let rec pick (i:int) : ML string =
+  let rec pick (i:int) : ML (string & int) =
     let cand = if i = 0 then base else base ^ "_" ^ show i in
     if Some? (HashTable.try_find !declared cand) ||
        Some? (HashTable.try_find !taken_names cand)
-    then pick (i + 1) else cand in
-  let nm = pick 0 in
+    then pick (i + 1) else cand, i + 1 in
+  let start = Option.dflt 0 (HashTable.try_find !next_name_suffix base) in
+  let nm, next = pick start in
+  HashTable.add !next_name_suffix base next;
   HashTable.add !declared nm true;
   nm
 
@@ -7626,7 +7631,7 @@ let print_program (base:string) (cu:unit_info) (p:program)
   String.concat "" pub_decls ^ (match pub_decls with [] -> "" | _ -> "\n") ^
   init_proto ^ (if have_init then "\n" else "") in
 
-  let lits = !string_lit_defs in
+  let lits = List.rev !string_lit_defs in
   let fn_defs, inline_defs =
     let text (_, _, d) = d in
     if not !split_out then List.map text defs, [] else
