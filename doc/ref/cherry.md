@@ -307,6 +307,8 @@ With `CHERRY=1`, a stage 0 snapshot (`make save`, `make bump-stage0`, `.scripts/
 
 The C compiler is `$(CHERRY_CC)` (`mk/cherry-cc.mk`). Unless set, it is the first that compiles `cherry.h` (which rejects others, see "Tail calls") of `$(CC)` if it is set, `clang`, `clang-22` down to `clang-18`, `gcc-16`, `gcc-15` and `cc`, and the C++ check in the tests uses the matching `g++`/`clang++`. Without one, the build falls back to `CHERRY=0` with a warning; an explicit `CHERRY=1` is then an error. On Windows, Cherry needs MinGW-w64 and clang (see "Windows"). `CHERRY=0` builds and installs the OCaml compiler only, as before.
 
+Custard extraction is still whole-program, but Cherry replaces only generated files whose contents changed. Make can reuse the objects for unchanged C files unless a header they depend on changed. Clang ThinLTO builds on Linux with GNU ld, gold, or LLD, and on macOS, cache link-time code generation under `$(OBJDIR)/thinlto-cache`. Set `CHERRY_THINLTO_CACHE=` to disable caching without disabling LTO.
+
 Clang comes first because it gives the fastest compiler. Timings of the stage 3 compiler on a 24-core x86-64 machine (the time to build it from the C sources, then seconds for `tests/micro-benchmarks/ChrisCheck.fst` and `tests/tactics/Prettify.fst`, median of 3):
 
 | C compiler | Build | ChrisCheck | Prettify |

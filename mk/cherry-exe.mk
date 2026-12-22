@@ -37,6 +37,23 @@ endif
 CHERRY_EXE_CFLAGS ?= -O2 $(CHERRY_LTO)
 CHERRY_EXE_LDFLAGS ?= -O2 $(CHERRY_LTO)
 CHERRY_EXE_GEN_CFLAGS := -std=c11 $(CHERRY_EXE_CFLAGS) -w -I$(CHERRY_INC)
+
+# Keep ThinLTO code generation across relinks without changing the linker
+# or optimization flags. GNU linkers use Clang's LLVMgold plugin.
+CHERRY_THINLTO_CACHE ?= $(OBJDIR)/thinlto-cache
+ifneq ($(and $(filter -flto=thin,$(CHERRY_EXE_LDFLAGS)),$(strip $(CHERRY_THINLTO_CACHE))),)
+ifeq ($(shell uname),Darwin)
+CHERRY_THINLTO_CACHE_FLAG := -Wl,-cache_path_lto,"$(CHERRY_THINLTO_CACHE)"
+else ifeq ($(shell uname),Linux)
+CHERRY_LINKER_VERSION := $(shell $(CHERRY_CC) $(CHERRY_EXE_LDFLAGS) -Wl,--version -x c /dev/null -o /dev/null 2>/dev/null | head -n 1)
+ifneq ($(findstring LLD,$(CHERRY_LINKER_VERSION)),)
+CHERRY_THINLTO_CACHE_FLAG := -Wl,--thinlto-cache-dir="$(CHERRY_THINLTO_CACHE)"
+else ifeq ($(firstword $(CHERRY_LINKER_VERSION)),GNU)
+CHERRY_THINLTO_CACHE_FLAG := -Wl,-plugin-opt=cache-dir="$(CHERRY_THINLTO_CACHE)"
+endif
+endif
+endif
+
 # On macOS, the runtime must not call, unchecked, an API newer than the macOS
 # it is built for (MACOSX_DEPLOYMENT_TARGET, which a binary package sets).
 CHERRY_RUNTIME_CFLAGS :=
@@ -65,9 +82,11 @@ UNIT_INCS := $(patsubst %,-I%,$(UNIT_DIRS))
 
 UNIT_OBJ_PREFIX := $(if $(UNIT_OBJDIR),$(UNIT_OBJDIR)/)
 
+UNIT_HEADERS :=
 define unit_rules
+UNIT_HEADERS += $(wildcard $(1)/*.h)
 OBJS += $$(patsubst %.c,$(UNIT_OBJ_PREFIX)%.o,$$(wildcard $(1)/*.c))
-$(UNIT_OBJ_PREFIX)$(1)/%.o: $(1)/%.c $$(CHERRY_INC)/cherry.h
+$(UNIT_OBJ_PREFIX)$(1)/%.o: $(1)/%.c $$(CHERRY_INC)/cherry.h $$(UNIT_HEADERS)
 	@mkdir -p $$(dir $$@)
 	$$(CHERRY_CC) $$(CHERRY_EXE_GEN_CFLAGS) $$(UNIT_INCS) -c $$< -o $$@
 endef
@@ -130,9 +149,11 @@ $(OBJDIR)/build_info.o: $(OBJDIR)/build_info.c
 	$(CHERRY_CC) -std=c11 $(CHERRY_EXE_CFLAGS) -c $< -o $@
 OBJS += $(OBJDIR)/build_info.o
 
-$(EXE): $(OBJS)
+# A removed source drops out of OBJS; the directory timestamp still forces a relink.
+$(EXE): $(OBJS) $(UNIT_DIRS)
 	@mkdir -p $(dir $@)
-	$(CHERRY_CC) $(CHERRY_EXE_LDFLAGS) $(CHERRY_EXE_LIBS) $^ $(CHERRY_EXE_SYSLIBS) -o $@
+	$(if $(CHERRY_THINLTO_CACHE_FLAG),@mkdir -p "$(CHERRY_THINLTO_CACHE)")
+	$(CHERRY_CC) $(CHERRY_EXE_LDFLAGS) $(CHERRY_THINLTO_CACHE_FLAG) $(CHERRY_EXE_LIBS) $(OBJS) $(CHERRY_EXE_SYSLIBS) -o $@
 
 .PHONY: .force
 .force:
