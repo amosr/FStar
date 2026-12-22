@@ -294,9 +294,11 @@ let lemma_mod_sub_distr (a:int) (b:int) (n:pos) =
     (a - b%n) % n;
     == { lemma_mod_plus (a - (b % n)) (-(b / n)) n }
     (a - b%n + n * (-(b/n))) % n;
-    == { neg_mul_right n (b/n) }
+    == { neg_mul_right n (b/n);
+         assert (a - b%n + n * (-(b/n)) == a - b%n - n * (b/n)) }
     (a - b%n - n * (b/n)) % n;
-    == { lemma_div_mod b n }
+    == { lemma_div_mod b n;
+         assert (a - b%n - n * (b/n) == a - b) }
     (a - b) % n;
   }
 
