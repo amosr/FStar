@@ -310,6 +310,8 @@ let effect_Dv_lid    = psconst "Dv"
 let effect_NDET_lid  = psconst "NDET"
 let effect_Ndet_lid  = psconst "Ndet"
 let effect_Nd_lid    = psconst "Nd"
+let effect_EXN_lid   = psconst "EXN"
+let exn_raise_lid    = p2l ["FStar"; "Exn"; "raise"]
 
 (* Canonical classification of the primitive effects.
 
@@ -436,6 +438,7 @@ let steps_unascribe       = mk_norm_step_lid "unascribe"
 let steps_nbe             = mk_norm_step_lid "nbe"
 let steps_unmeta          = mk_norm_step_lid "unmeta"
 let steps_reduce_projections = mk_norm_step_lid "reduce_projections"
+let steps_eval_exn        = mk_norm_step_lid "eval_exn"
 
 (* attributes *)
 let deprecated_attr = pconst "deprecated"
