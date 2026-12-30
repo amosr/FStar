@@ -68,6 +68,7 @@ type step =
   | DefaultUnivsToZero // default al unresolved universe uvars to zero
   | Tactics
   | ReduceProjections
+  | EvalExn         //evaluate EXN lets call-by-value, see FStar.NormSteps.eval_exn
 and steps = list step
 
 instance val deq_step : deq step

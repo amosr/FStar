@@ -163,3 +163,15 @@ val unmeta : norm_step
 val unascribe : norm_step
 
 val reduce_projections : norm_step
+
+(** Evaluate [EXN] computations, such as [Exn] and [Ex] code.
+
+    A [let x = e1 in e2] in [EXN] is evaluated call-by-value: [e1] is
+    normalized first. If it reduces to a value, the value is substituted
+    into [e2]. If it reduces to [FStar.Exn.raise e] or [FStar.All.failwith
+    msg], the whole [let] reduces to that, because the rest of the
+    computation never runs. Otherwise the [let] is kept.
+
+    This does not catch exceptions: an [EXN] computation that raises
+    normalizes to the [raise] itself. *)
+val eval_exn : norm_step

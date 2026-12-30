@@ -27,6 +27,7 @@ type norm_step =
   | Unmeta : norm_step
   | Unascribe // Remove type ascriptions [t <: ty ~> t]
   | ReduceProjections
+  | EvalExn // Evaluate [EXN] computations: substitute values and propagate [raise]
 
 irreducible
 let simplify = Simpl
@@ -87,3 +88,6 @@ let unascribe = Unascribe
 
 irreducible
 let reduce_projections = ReduceProjections
+
+irreducible
+let eval_exn = EvalExn
