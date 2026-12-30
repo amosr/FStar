@@ -1027,6 +1027,60 @@ let should_reify cfg stack =
         cfg.steps.reify_
     | _ -> false
 
+(* [EvalExn]: strip the monadic markers and ascriptions around a normalized
+   [EXN] definiens to expose the computation it denotes. *)
+let rec exn_strip (t:term) : ML term =
+  match (SS.compress t).n with
+  | Tm_meta {tm; meta=Meta_monadic _}
+  | Tm_meta {tm; meta=Meta_monadic_lift _}
+  | Tm_ascribed {tm} -> exn_strip tm
+  | _ -> t
+
+(* [raise e] and [failwith msg] never return. *)
+let is_exn_raise (t:term) : ML bool =
+  let hd, _ = U.head_and_args_full (exn_strip t) in
+  match (U.un_uinst (SS.compress hd)).n with
+  | Tm_fvar fv -> fv_eq_lid fv PC.exn_raise_lid || fv_eq_lid fv (PC.failwith_lid ())
+  | _ -> false
+
+(* A value: substituting it for a variable neither duplicates nor drops an
+   effect. A top-level name is one unless it is defined by an effectful
+   [let]. A pure computation lifted into an effect has no effect either. *)
+let rec is_exn_value cfg (t:term) : ML bool =
+  let rec lifted_from_pure (t:term) : ML bool =
+    match (SS.compress t).n with
+    | Tm_meta {meta=Meta_monadic_lift (m, _, _)}
+    | Tm_meta {meta=Meta_monadic (m, _)} when U.is_pure_or_ghost_effect m -> true
+    | Tm_meta {tm; meta=Meta_monadic _}
+    | Tm_meta {tm; meta=Meta_monadic_lift _}
+    | Tm_ascribed {tm} -> lifted_from_pure tm
+    | _ -> false
+  in
+  lifted_from_pure t ||
+  (let t = exn_strip t in
+  match t.n with
+  | Tm_constant _ | Tm_abs _ | Tm_name _ | Tm_type _ | Tm_arrow _
+  | Tm_refine _ | Tm_quoted _ | Tm_lazy _ -> true
+  | Tm_fvar _ | Tm_uinst _ ->
+    begin match (U.un_uinst t).n with
+    | Tm_fvar fv ->
+      begin match Env.lookup_qname cfg.tcenv (S.lid_of_fv fv) with
+      | Some (Inr ({sigel = Sig_let {lbs=(_, lbs)}}, _), _) ->
+        lbs |> List.for_all (fun lb -> U.is_pure_or_ghost_effect lb.lbeff)
+      | _ -> true
+      end
+    | _ -> false
+    end
+  | Tm_app _ ->
+    let hd, args = U.head_and_args_full t in
+    begin match (U.un_uinst (SS.compress hd)).n with
+    | Tm_fvar {fv_qual=Some Data_ctor}
+    | Tm_fvar {fv_qual=Some (Record_ctor _)} ->
+      args |> List.for_all (fun (a, _) -> is_exn_value cfg a)
+    | _ -> false
+    end
+  | _ -> false)
+
 // GM: What is this meant to decide?
 let rec maybe_weakly_reduced tm :  ML bool =
     let aux_comp c =
@@ -1833,6 +1887,36 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
             rebuild cfg env stack t
 
           | Tm_let {lbs=(false, [lb]); body} ->
+            (* Keep the let, normalizing its parts. [def] is the definiens if
+               it was already normalized. *)
+            let keep_let (def : option term) : ML term =
+              if cfg.steps.weak
+              then (log cfg (fun () -> Format.print_string "+++ Not touching Tm_let\n");
+                    let t' = closure_as_term cfg env t in
+                    match def, (SS.compress t').n with
+                    | Some def, Tm_let {lbs=(false, [lb']); body=body'} ->
+                      rebuild cfg env stack
+                        (S.mk (Tm_let {lbs=(false, [{lb' with lbdef=def}]); body=body'}) t.pos)
+                    | _ -> rebuild cfg env stack t')
+              else
+                 let bs, body = Subst.open_term [lb.lbname |> Inl?.v |> S.mk_binder] body in
+                 log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- type");
+                 let ty = norm cfg env [] lb.lbtyp in
+                 let lbname =
+                    let x = (List.hd bs).binder_bv in
+                    Inl ({x with sort=ty}) in
+                 log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- definiens\n");
+                 let lbdef = match def with Some def -> def | None -> norm cfg env [] lb.lbdef in
+                 let lb = {lb with lbname=lbname;
+                                   lbtyp=ty;
+                                   lbdef;
+                                   lbattrs=List.map (norm cfg env []) lb.lbattrs} in
+                 let env' = bs |> List.fold_left (fun env _ -> dummy () ::env) env in
+                 log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- body\n");
+                 let cfg' = { cfg with strong = true } in
+                 let body_norm = norm cfg' env' (Let (env, bs, lb, t.pos) :: []) body in
+                 rebuild cfg env stack body_norm
+            in
             if Cfg.should_reduce_local_let cfg lb
             then let binder = S.mk_binder (Inl?.v lb.lbname) in
                  (* If this let is effectful, and marked with @inline_let
@@ -1856,26 +1940,25 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
                  log cfg (fun () -> Format.print_string "+++ Evaluating DIV Tm_let\n");
                  norm cfg env stack lb.lbdef
 
-            else if cfg.steps.weak
-            then (log cfg (fun () -> Format.print_string "+++ Not touching Tm_let\n");
-                  rebuild cfg env stack (closure_as_term cfg env t))
+            (* [EvalExn]: evaluate an EXN let call-by-value. Only a value is
+               substituted, so a stuck definiens is neither duplicated nor
+               dropped; a [raise] skips the rest of the computation. *)
+            else if cfg.steps.eval_exn
+                    && not cfg.steps.for_extraction
+                    && Ident.lid_equals lb.lbeff PC.effect_EXN_lid
+            then let def = norm cfg env [] lb.lbdef in
+                 if is_exn_raise def
+                 then (log cfg (fun () -> Format.print_string "+++ EXN Tm_let raises\n");
+                       rebuild cfg env stack def)
+                 else if is_exn_value cfg def
+                 then let binder = S.mk_binder (Inl?.v lb.lbname) in
+                      let def = exn_strip def in
+                      let env = (Some binder, Clos(env, def, fresh_cfg_memo(), false), fresh_memo ())::env in
+                      log cfg (fun () -> Format.print_string "+++ Evaluating EXN Tm_let\n");
+                      norm cfg env stack body
+                 else keep_let (Some def)
 
-            else let bs, body = Subst.open_term [lb.lbname |> Inl?.v |> S.mk_binder] body in
-                 log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- type");
-                 let ty = norm cfg env [] lb.lbtyp in
-                 let lbname =
-                    let x = (List.hd bs).binder_bv in
-                    Inl ({x with sort=ty}) in
-                 log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- definiens\n");
-                 let lb = {lb with lbname=lbname;
-                                   lbtyp=ty;
-                                   lbdef=norm cfg env [] lb.lbdef;
-                                   lbattrs=List.map (norm cfg env []) lb.lbattrs} in
-                 let env' = bs |> List.fold_left (fun env _ -> dummy () ::env) env in
-                 log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- body\n");
-                 let cfg' = { cfg with strong = true } in
-                 let body_norm = norm cfg' env' (Let (env, bs, lb, t.pos) :: []) body in
-                 rebuild cfg env stack body_norm
+            else keep_let None
 
           | Tm_let {lbs=(true, lbs); body} when should_reify cfg stack ->
             (* [reify (let rec f = .. in e)] ~> [let rec f = .. in reify e].

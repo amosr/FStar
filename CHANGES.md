@@ -582,6 +582,13 @@ Guidelines for the changelog:
     calls: `new_norm_ctx steps` allocates a context for `steps`, and every
     normalization with that context reuses the values computed so far. See
     `tests/micro-benchmarks/GlobalValueCache.fst`.
+  * New normalization step `eval_exn` evaluates `EXN` computations (`Exn`,
+    `Ex`): an effectful `let` whose definition reduces to a value is
+    substituted, and one whose definition reduces to `FStar.Exn.raise e` or
+    `failwith msg` reduces to it. Other `let`s are kept. For example,
+    `norm_term [eval_exn; delta; zeta; iota; primops]` reduces a call to an
+    `Exn` function on concrete arguments to its result or to the `raise`.
+    See `tests/tactics/EvalExn.fst`.
 
   * Typeclass constraints are now resolved as soon as the arguments that are
     not functional dependencies of the class are known, while checking an
