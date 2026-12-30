@@ -103,6 +103,13 @@ val no_debug_switches : debug_switches
 (* A set of primitive steps, keyed by name. *)
 type prim_step_set = FStarC.HashMap.t Ident.lident primitive_step
 
+(* The values of top-level definitions computed so far by one normalization
+   context: one table, keyed by name and universe instantiation, per policy
+   (steps, delta levels, [normalize_pure_lets]), since a value is only reused
+   by a cfg equivalent to the one that computed it. *)
+type global_values =
+  ref (list (fsteps & list Env.delta_level & bool & FStarC.HashTable.t string term))
+
 (* Large and passed to every call of the normalizer: boxed under Cherry, so
    that passing it is passing a pointer. *)
 [@@FStar.Attributes.cherry_boxed]
@@ -118,6 +125,7 @@ type cfg = {
      normalize_pure_lets: bool;
      reifying : bool;
      compat_memo_ignore_cfg:bool; (* See #2155, #2161, #2986 *)
+     global_values : option global_values; (* None if this policy unfolds no definitions *)
 }
 
 val simplification_steps : prim_step_set

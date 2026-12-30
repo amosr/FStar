@@ -573,6 +573,16 @@ Guidelines for the changelog:
 
 ## Tactics & Reflection
 
+  * The normalizer computes the value of each top-level definition at most
+    once per call, instead of once per occurrence, so that e.g.
+    `let b = a + a + a + a` evaluates `a` once. New tactic primitives
+    `new_norm_ctx`, `norm_with`, `norm_term_env_with`,
+    `norm_binding_type_with` and `norm_well_typed_term_with` (and
+    `norm_term_with` in `FStar.Tactics.V2.Derived`) share these values across
+    calls: `new_norm_ctx steps` allocates a context for `steps`, and every
+    normalization with that context reuses the values computed so far. See
+    `tests/micro-benchmarks/GlobalValueCache.fst`.
+
   * Typeclass constraints are now resolved as soon as the arguments that are
     not functional dependencies of the class are known, while checking an
     application, rather than only after all arguments are checked. So in
