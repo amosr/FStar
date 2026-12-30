@@ -53,3 +53,9 @@ let _ = assert True by (
 (* Without [eval_exn], the lets are kept. *)
 let _ = assert True by (
   guard (is_let (norm_term [delta; zeta; iota; primops] (`(sum [1ul; 2ul])))))
+
+(* A top-level EXN definition masks its effect. [eval_exn] still unfolds it,
+   since evaluating it again gives the same result. *)
+let three : int = U32.v (sum [1ul; 2ul])
+let _ = assert True by (
+  guard (term_eq (strip (norm_term steps (`(three + 1)))) (`4)))

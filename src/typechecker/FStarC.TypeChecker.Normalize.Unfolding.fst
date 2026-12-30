@@ -85,9 +85,15 @@ let should_unfold (allow_strict : bool) cfg should_reify fv qninfo : ML should_u
         log_unfolding cfg (fun () -> Format.print_string " >> It's a primop, not unfolding\n");
         no
 
-    // Don't unfold HasMaskedEffect
-    | Some (Inr ({sigquals=qs; sigel=Sig_let {lbs=(is_rec, _)}}, _), _), _ when
-            List.contains HasMaskedEffect qs ->
+    // Don't unfold HasMaskedEffect, except that [eval_exn] evaluates EXN
+    // definitions: unlike divergent or nondeterministic computations, they
+    // always give the same value or raise.
+    | Some (Inr ({sigquals=qs; sigel=Sig_let {lbs=(is_rec, lbs)}}, _), _), _ when
+            List.contains HasMaskedEffect qs &&
+            not (cfg.steps.eval_exn && not cfg.steps.for_extraction &&
+                 BU.for_all (fun lb ->
+                   U.is_pure_or_ghost_effect lb.lbeff ||
+                   Ident.lid_equals lb.lbeff Parser.Const.effect_EXN_lid) lbs) ->
         log_unfolding cfg (fun () -> Format.print_string " >> HasMaskedEffect, not unfolding\n");
         no
 

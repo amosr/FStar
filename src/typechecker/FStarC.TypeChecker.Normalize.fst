@@ -885,6 +885,15 @@ let is_shadow_app (fv:fv) (prim_step:PO.primitive_step) (reduced:term) : ML bool
    | Tm_uinst ({n=Tm_fvar fv'}, _) -> S.fv_eq fv fv'
    | _ -> false)
 
+(* [EvalExn]: strip the monadic markers and ascriptions around a normalized
+   [EXN] definiens to expose the computation it denotes. *)
+let rec exn_strip (t:term) : ML term =
+  match (SS.compress t).n with
+  | Tm_meta {tm; meta=Meta_monadic _}
+  | Tm_meta {tm; meta=Meta_monadic_lift _}
+  | Tm_ascribed {tm} -> exn_strip tm
+  | _ -> t
+
 (* Boolean indicates whether further normalization of the result is
 required. It is usually false, unless we call into a 'renorm' primitive
 step. *)
@@ -918,6 +927,12 @@ let reduce_primops (norm_cb:cfg -> EMB.norm_cb) (cb_cfg:cfg) cfg (env:env) tm : 
                                        then args, []
                                        else List.splitAt prim_step.arity args
                   in
+                  (* [EvalExn] leaves the values of EXN computations under
+                     monadic markers, which would hide e.g. a literal. *)
+                  let args_1 =
+                    if cfg.steps.eval_exn && not cfg.steps.for_extraction
+                    then List.map (fun (a, q) -> exn_strip a, q) args_1
+                    else args_1 in
                   log_primops cfg (fun () -> Format.print1 "primop: trying to reduce <%s>\n" (show tm));
                   let psc : PO.psc = {
                       psc_range = head.pos;
@@ -1026,15 +1041,6 @@ let should_reify cfg stack =
         // Format.print1 "Found a reify on the stack. %s" "" ;
         cfg.steps.reify_
     | _ -> false
-
-(* [EvalExn]: strip the monadic markers and ascriptions around a normalized
-   [EXN] definiens to expose the computation it denotes. *)
-let rec exn_strip (t:term) : ML term =
-  match (SS.compress t).n with
-  | Tm_meta {tm; meta=Meta_monadic _}
-  | Tm_meta {tm; meta=Meta_monadic_lift _}
-  | Tm_ascribed {tm} -> exn_strip tm
-  | _ -> t
 
 (* [raise e] and [failwith msg] never return. *)
 let is_exn_raise (t:term) : ML bool =
