@@ -313,7 +313,7 @@ let effect_Ndet_lid  = psconst "Ndet"
 let effect_Nd_lid    = psconst "Nd"
 let exn_raise_lid    = p2l ["FStar"; "Exn"; "raise"]
 
-(* Effect spellings that request dynamic checks, see ulib/FStar.DynCheck.fsti. *)
+(* Effect spellings that request dynamic checks, see ulib/FStar.DynCheck.fst. *)
 let dyncheck_const s         = p2l ["FStar"; "DynCheck"; s]
 let effect_DYNCHECK_lid      = dyncheck_const "DYNCHECK"
 let effect_DynCheck_lid      = dyncheck_const "DynCheck"

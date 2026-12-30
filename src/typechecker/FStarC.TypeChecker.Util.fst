@@ -1935,7 +1935,7 @@ let find_coercion (env:Env.env) (checked: comp) (exp_t: typ) (e:term)
     )
 )
 
-(* The [DynCheck] annotation (ulib/FStar.DynCheck.fsti). While checking a
+(* The [DynCheck] annotation (ulib/FStar.DynCheck.fst). While checking a
    [DynCheck] computation ([env.dyn_checks]), an obligation that
    normalization and simplification cannot discharge is not sent to the SMT
    solver: it is compiled to a boolean and checked at runtime, by [dyn_cast]
