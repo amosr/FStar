@@ -68,6 +68,7 @@ let steps_to_string f : ML string =
     tactics = %s;\n\
     reduce_projections = %s;\n\
     eval_exn = %s;\n\
+    cbv = %s;\n\
   }"
   [ f.beta |> show;
     f.iota |> show;
@@ -104,6 +105,7 @@ let steps_to_string f : ML string =
     f.tactics |> show;
     f.reduce_projections |> show;
     f.eval_exn |> show;
+    f.cbv |> show;
    ]
 
 instance deq_fsteps : deq fsteps = {
@@ -142,7 +144,8 @@ instance deq_fsteps : deq fsteps = {
             f1.default_univs_to_zero =? f2.default_univs_to_zero &&
             f1.tactics =? f2.tactics &&
             f1.reduce_projections =? f2.reduce_projections &&
-            f1.eval_exn =? f2.eval_exn
+            f1.eval_exn =? f2.eval_exn &&
+            f1.cbv =? f2.cbv
             );
 }
 
@@ -183,6 +186,7 @@ let default_steps : fsteps = {
     tactics = false;
     reduce_projections = false;
     eval_exn = false;
+    cbv = false;
 }
 
 let fstep_add_one s fs : ML fsteps =
@@ -235,6 +239,7 @@ let fstep_add_one s fs : ML fsteps =
     | Tactics -> { fs with tactics = true }
     | ReduceProjections -> {fs with reduce_projections = true}
     | EvalExn -> {fs with eval_exn = true}
+    | Cbv -> {fs with cbv = true}
 
 let to_fsteps (s : list step) : ML fsteps =
     List.fold_right fstep_add_one s default_steps
@@ -606,6 +611,7 @@ let translate_norm_step s : ML (list Env.step) = match s with
     | NormSteps.Unmeta -> [Unmeta]
     | NormSteps.ReduceProjections -> [ReduceProjections]
     | NormSteps.EvalExn -> [EvalExn]
+    | NormSteps.Cbv -> [Cbv]
 
 let translate_norm_steps s : ML (list Env.step) =
     let s = List.concatMap translate_norm_step s in

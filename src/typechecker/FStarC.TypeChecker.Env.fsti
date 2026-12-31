@@ -69,6 +69,7 @@ type step =
   | Tactics
   | ReduceProjections
   | EvalExn         //evaluate EXN lets call-by-value, see FStar.NormSteps.eval_exn
+  | Cbv             //evaluate explicit arguments and lets eagerly, see FStar.NormSteps.cbv
 and steps = list step
 
 instance val deq_step : deq step

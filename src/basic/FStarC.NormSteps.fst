@@ -29,6 +29,7 @@ type norm_step =
   | Unascribe // Remove type ascriptions [t <: ty ~> t]
   | ReduceProjections : norm_step
   | EvalExn // Evaluate [EXN] computations: substitute values and propagate [raise]
+  | Cbv // Evaluate explicit arguments and lets before substituting them; leave implicit arguments
 
 irreducible
 let simplify = Simpl
@@ -92,3 +93,6 @@ let reduce_projections = ReduceProjections
 
 irreducible
 let eval_exn = EvalExn
+
+irreducible
+let cbv = Cbv

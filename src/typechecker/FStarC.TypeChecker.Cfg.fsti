@@ -77,6 +77,7 @@ type fsteps = {
      tactics : bool;
      reduce_projections : bool;
      eval_exn : bool;
+     cbv : bool;
 }
 
 instance val deq_fsteps : deq fsteps

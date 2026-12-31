@@ -175,3 +175,16 @@ val reduce_projections : norm_step
     This does not catch exceptions: an [EXN] computation that raises
     normalizes to the [raise] itself. *)
 val eval_exn : norm_step
+
+(** Evaluate call-by-value, except for implicit arguments.
+
+    The definition of a [let] and an explicit argument to a function are
+    normalized before they are substituted, so that, e.g. with [weak], a
+    function captures their values rather than unevaluated terms. Implicit
+    arguments, usually types, are substituted as they are, and are not
+    normalized when an application is rebuilt: [list nat] stays [list nat]
+    rather than becoming [list (i:int{i >= 0})].
+
+    Like any call-by-value evaluation, this evaluates bindings that are
+    never used. *)
+val cbv : norm_step

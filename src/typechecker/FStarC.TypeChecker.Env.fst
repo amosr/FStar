@@ -90,7 +90,8 @@ let rec eq_step s1 s2 : ML bool =
   | DefaultUnivsToZero, DefaultUnivsToZero
   | Tactics, Tactics
   | ReduceProjections, ReduceProjections
-  | EvalExn, EvalExn -> true
+  | EvalExn, EvalExn
+  | Cbv, Cbv -> true
   | _ -> false
 
 instance deq_step : deq step = {
@@ -137,6 +138,7 @@ let rec step_to_string (s:step) : ML string =
   | Tactics -> "Tactics"
   | ReduceProjections -> "ReduceProjections"
   | EvalExn -> "EvalExn"
+  | Cbv -> "Cbv"
   | _ -> failwith "fixme: step_to_string incomplete"
 
 instance showable_step : showable step = {
