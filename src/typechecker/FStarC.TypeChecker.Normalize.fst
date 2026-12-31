@@ -849,6 +849,13 @@ let is_shadow_app (fv:fv) (prim_step:PO.primitive_step) (reduced:term) : ML bool
    | Tm_uinst ({n=Tm_fvar fv'}, _) -> S.fv_eq fv fv'
    | _ -> false)
 
+(* [Cbv]: a closure for the value [v], already normalized. Its memo is
+   filled, so that looking it up does not normalize it again. *)
+let value_closure cfg (v:term) : ML closure =
+  let m = fresh_cfg_memo () in
+  memo_cell cfg m := Some (cfg, ([], v));
+  Clos ([], v, m, false)
+
 (* Boolean indicates whether further normalization of the result is
 required. It is usually false, unless we call into a 'renorm' primitive
 step. *)
@@ -1573,6 +1580,12 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
               norm cfg ((None, Univ u, fresh_memo ()) :: env) stack_rest t
               // universe variables do not have explicit binders
 
+            | Arg (Clos (env_c, t_c, _, false), Q_Explicit, _)::stack_rest
+                when cfg.steps.cbv ->
+              let v = norm cfg env_c [] t_c in
+              log cfg  (fun () -> Format.print1 "\tShifted value %s\n" (show v));
+              norm cfg ((Some b, value_closure cfg v, fresh_memo()) :: env) stack_rest body
+
             | Arg (c, _, _)::stack_rest ->
               (* Each abstraction node now binds exactly one binder, so we peel
                  off a single application here and continue with the body. *)
@@ -1799,7 +1812,11 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
                   * computation. We need to remove it to maintain a proper
                   * term structure. See the discussion in PR #2024. *)
                  let def = U.unmeta_lift lb.lbdef in
-                 let env = (Some binder, Clos(env, def, fresh_cfg_memo(), false), fresh_memo ())::env in
+                 let c =
+                   if cfg.steps.cbv
+                   then value_closure cfg (norm cfg env [] def)
+                   else Clos(env, def, fresh_cfg_memo(), false) in
+                 let env = (Some binder, c, fresh_memo ())::env in
                  log cfg (fun () -> Format.print_string "+++ Reducing Tm_let\n");
                  norm cfg env stack body
 
@@ -3080,6 +3097,12 @@ and do_rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
       | Arg (Clos(env_arg, tm, _, _), aq, r) :: stack
             when U.is_fstar_tactics_by_tactic (head_of t) ->
         let t = S.extend_app t (closure_as_term cfg env_arg tm, aq) r in
+        rebuild cfg env stack t
+
+      (* [Cbv]: an implicit argument, usually a type, is not normalized. *)
+      | Arg (Clos(env_arg, tm, _, _), Q_Implicit, r) :: stack
+            when cfg.steps.cbv && not (is_partial_primop_app cfg t) ->
+        let t = S.extend_app t (closure_as_term cfg env_arg tm, Q_Implicit) r in
         rebuild cfg env stack t
 
       | Arg (Clos(env_arg, tm, m, _), aq, r) :: stack ->

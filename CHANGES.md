@@ -624,6 +624,13 @@ Guidelines for the changelog:
 
 ## Tactics & Reflection
 
+  * New normalization step `cbv` evaluates the definitions of lets and
+    explicit arguments before substituting them, and does not normalize
+    implicit arguments. With `weak`, a function then captures the values of
+    the lets it closes over, and type arguments keep their abbreviations
+    (e.g. `list nat` is not unfolded to `list (i:int{i >= 0})`). See
+    `tests/tactics/Cbv.fst`.
+
   * Typeclass constraints are now resolved as soon as the arguments that are
     not functional dependencies of the class are known, while checking an
     application, rather than only after all arguments are checked. So in

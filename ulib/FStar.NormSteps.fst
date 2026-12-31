@@ -27,6 +27,7 @@ type norm_step =
   | Unmeta : norm_step
   | Unascribe // Remove type ascriptions [t <: ty ~> t]
   | ReduceProjections
+  | Cbv // Evaluate explicit arguments and lets before substituting them; leave implicit arguments
 
 irreducible
 let simplify = Simpl
@@ -87,3 +88,6 @@ let unascribe = Unascribe
 
 irreducible
 let reduce_projections = ReduceProjections
+
+irreducible
+let cbv = Cbv
