@@ -470,10 +470,10 @@ type stack_elt =
  | Arg      of closure & aqual & Range.t
  | UnivArgs of list universe & Range.t // NB: universes must be values already, no bvars allowed
  | MemoLazy of cfg_memo (env & term)
+ (* Records the weak value of a top-level definition in the context's table,
+    under the given key, once it is reached, then continues with the given
+    cfg; see [do_unfold_fv]. *)
  | MemoGlobal of HashTable.t string term & string & cfg
-   (* Records the weak value of a top-level definition in the context's
-      table, under the given key, once it is reached, then continues with the
-      given cfg; see [do_unfold_fv]. *)
  | Projector of
     cfg & env & //cfg and env at the site of the projector/discriminator application
     term & //the head term of the application, i.e., the projector or discriminator itself

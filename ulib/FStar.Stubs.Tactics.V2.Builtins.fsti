@@ -115,8 +115,8 @@ because of uvars being resolved to lambda-abstractions. *)
 val norm_binding_type  : list norm_step -> binding -> Tac unit
 
 (** [new_norm_ctx steps] allocates a normalization context for [steps].
-Normalizing with a context computes the value of each top-level definition
-at most once, and reuses it in later normalizations with the same context;
+Normalizing with a context reuses the evaluation of top-level definitions
+where possible, including in later normalizations with the same context;
 [norm steps] is [norm_with (new_norm_ctx steps)], and similarly for the other
 functions, so that without a context the values are shared only within one
 call. A context should only be used while the top-level definitions are

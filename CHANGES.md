@@ -573,14 +573,13 @@ Guidelines for the changelog:
 
 ## Tactics & Reflection
 
-  * The normalizer computes the value of each top-level definition at most
-    once per call, instead of once per occurrence, so that e.g.
-    `let b = a + a + a + a` evaluates `a` once. New tactic primitives
+  * The normalizer reuses the evaluation of top-level definitions where
+    possible, within a call. New tactic primitives
     `new_norm_ctx`, `norm_with`, `norm_term_env_with`,
     `norm_binding_type_with` and `norm_well_typed_term_with` (and
     `norm_term_with` in `FStar.Tactics.V2.Derived`) share these values across
-    calls: `new_norm_ctx steps` allocates a context for `steps`, and every
-    normalization with that context reuses the values computed so far. See
+    calls: `new_norm_ctx steps` allocates a context for `steps`, and
+    normalizations with that context reuse the values computed so far. See
     `tests/micro-benchmarks/GlobalValueCache.fst`.
   * New normalization step `eval_exn` evaluates `EXN` computations (`Exn`,
     `Ex`): an effectful `let` whose definition reduces to a value is
