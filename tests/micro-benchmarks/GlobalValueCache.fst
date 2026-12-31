@@ -27,6 +27,8 @@ let arithmetic = 5 + 1
 let annotated = (5 + 1 <: int)
 let captured = (fun (x:int) -> x + 1) 6
 let nested = norm [delta; iota; zeta; unascribe] arithmetic
+let functions : list (int -> int) = [(fun (x:int) -> x + a)]
+let functions_value : list (int -> int) = [(fun (x:int) -> x + 2001000)]
 
 let compute (#a:Type) (x:a) =
   norm [primops; iota; delta; zeta] x
@@ -107,6 +109,16 @@ let _ = assert True by (
   guard (term_eq t (`3049576));
   let t = norm_term_with ctx (`(identity node19)) in
   guard (term_eq t (`524288)))
+
+(* Values are recorded weakly: a strong normalization continues from the
+   value that a match scrutinee recorded, under the lambda. *)
+let _ = assert True by (
+  let ctx = new_norm_ctx [delta; iota; zeta; primops] in
+  let t = norm_term_with ctx (`(match functions with | [] -> 0 | _ :: _ -> 1)) in
+  guard (term_eq t (`1));
+  let t = norm_term_with ctx (`functions) in
+  let expected = norm_term [delta; iota; zeta; primops] (`functions_value) in
+  guard (term_eq t expected))
 
 let _ = assert (node20 == 1048576) by (
   let ctx = new_norm_ctx [delta; iota; zeta; primops] in

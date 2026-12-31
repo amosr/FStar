@@ -558,7 +558,7 @@ let config_with_prim_step_set psteps s e : ML cfg =
       normalize_pure_lets = normalize_pure_lets;
       reifying = false;
       compat_memo_ignore_cfg = compat_memo_ignore_cfg;
-      global_values = if may_unfold d steps then Some (mk_ref []) else None;
+      global_values = if may_unfold d steps then Some (mk_ref None) else None;
    }
 
 let config' psteps s e : ML cfg =

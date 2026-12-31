@@ -470,9 +470,10 @@ type stack_elt =
  | Arg      of closure & aqual & Range.t
  | UnivArgs of list universe & Range.t // NB: universes must be values already, no bvars allowed
  | MemoLazy of cfg_memo (env & term)
- | MemoGlobal of HashTable.t string term & string
-   (* Records the value of a top-level definition in the context's table,
-      under the given key, once it is reached; see [do_unfold_fv]. *)
+ | MemoGlobal of HashTable.t string term & string & cfg
+   (* Records the weak value of a top-level definition in the context's
+      table, under the given key, once it is reached, then continues with the
+      given cfg; see [do_unfold_fv]. *)
  | Projector of
     cfg & env & //cfg and env at the site of the projector/discriminator application
     term & //the head term of the application, i.e., the projector or discriminator itself
@@ -524,28 +525,6 @@ let cfg_equivalent (c1 c2 : Cfg.cfg) : ML bool =
   c1.steps =? c2.steps &&
   c1.delta_level =? c2.delta_level &&
   c1.normalize_pure_lets =? c2.normalize_pure_lets
-
-(* The table of the context's global values for [cfg]'s policy (compare
-   [cfg_equivalent]). Derived cfgs, e.g. [unfold_once], allocate a policy per
-   use, so the number of tables is bounded; past it, nothing is cached. *)
-let global_values_table (cfg:Cfg.cfg) : ML (option (HashTable.t string term)) =
-  let same (steps, dl, npl, _) =
-    (BU.physical_equality cfg.steps steps || cfg.steps =? steps) &&
-    cfg.delta_level =? dl &&
-    cfg.normalize_pure_lets = npl
-  in
-  match cfg.global_values with
-  | None -> None
-  | Some gv ->
-    match List.tryFind same !gv with
-    | Some (_, _, _, tab) -> Some tab
-    | None ->
-      if List.length !gv >= 8 then None
-      else (
-        let tab = HashTable.create 16 in
-        gv := (cfg.steps, cfg.delta_level, cfg.normalize_pure_lets, tab) :: !gv;
-        Some tab
-      )
 
 (* Whether caching the value of a definition [t] can save work, judged before
    evaluating it: not if [t] is already its own value, i.e. a literal, a
@@ -634,7 +613,7 @@ instance showable_stack_elt : showable stack_elt = {
   show = (function
           | Arg (c, _, _) -> Format.fmt1 "Arg %s" (show c)
           | MemoLazy _ -> "MemoLazy"
-          | MemoGlobal (_, k) -> "MemoGlobal " ^ k
+          | MemoGlobal (_, k, _) -> "MemoGlobal " ^ k
           | Projector _ -> "Projector"
           | Abs (_, bs, _, _, _) -> Format.fmt1 "Abs %s" (show <| List.length bs)
           | UnivArgs us -> "UnivArgs " ^ show us
@@ -1011,6 +990,7 @@ let reduce_primops (norm_cb:cfg -> EMB.norm_cb) (cb_cfg:cfg) cfg (env:env) tm : 
 
 let reduce_equality norm_cb cfg tm =
     reduce_primops norm_cb cfg ({cfg with steps = { default_steps with primops = true };
+                              global_values = None;
                               primitive_steps=simplification_steps;
                               env_dependent_steps=PO.simplification_env_op}) tm
 
@@ -1171,7 +1151,8 @@ let decide_unfolding cfg stack fv qninfo =
         let Some once = cfg.steps.unfold_once in
         let cfg' = { cfg with steps = {
                      cfg.steps with unfold_once =
-                     Some <| List.filter (fun lid -> not (S.fv_eq_lid fv lid)) once } } in
+                     Some <| List.filter (fun lid -> not (S.fv_eq_lid fv lid)) once };
+                     global_values = None } in
         // Unfold only once. Keep the stack, but remove the lid from the step.
         Some (Some cfg', stack)
 
@@ -1184,7 +1165,8 @@ let decide_unfolding cfg stack fv qninfo =
                      ; unfold_attr  = None
                      ; unfold_qual  = None
                      ; unfold_namespace = None
-                     ; unfold_until = Some delta_constant } } in
+                     ; unfold_until = Some delta_constant };
+              global_values = None } in
 
         (* Take care to not change the stack's head if there's a universe
          * instantiation, but we do need to keep the old cfg. *)
@@ -1694,7 +1676,7 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
               log cfg  (fun () -> Format.print1 "\tSet memo %s\n" (show t));
               norm cfg env stack t
 
-            | MemoGlobal _ :: stack ->
+            | MemoGlobal (_, _, cfg) :: stack ->
               (* A definition whose value is a function is not cached *)
               norm cfg env stack t
 
@@ -2201,25 +2183,36 @@ and do_unfold_fv (cfg:Cfg.cfg) stack (t0:term) (qninfo : qninfo) (f:fv) : ML ter
 
        | Some (us, t) ->
          begin
-         (* Evaluate the definition [t] once per context and policy: the
-            first evaluation records its value through a [MemoGlobal] frame,
-            later ones reuse it. Functions are not cached, their bodies are
+         (* Evaluate the definition [t] once per context: the first weak
+            evaluation records its value through a [MemoGlobal] frame, and
+            later ones reuse it. A strong cfg evaluates the definition weakly
+            and continues from its value. A head-normal-form cfg only reads
+            the table, so that projecting one field of a definition does not
+            evaluate the others. Functions are not cached, their bodies are
             evaluated per application anyway, nor definitions that are
             already values. *)
          let evaluate env stack (us : universes) (t : term) : ML term =
            if not (worth_caching t) then norm cfg env stack t else
-           match global_values_table cfg with
+           match cfg.global_values with
            | None -> norm cfg env stack t
-           | Some tab ->
+           | Some gv ->
              let key = Ident.string_of_lid f.fv_name ^
                        (if Nil? us then "" else "@" ^ show us) in
-             match HashTable.try_find tab key with
+             match (match !gv with Some tab -> HashTable.try_find tab key | None -> None) with
              | Some v ->
                log_unfolding cfg (fun () -> Format.print1 " >> Reusing the value of %s\n" key);
                if maybe_weakly_reduced v
                then norm cfg empty_env stack v
                else rebuild cfg empty_env stack v
-             | None -> norm cfg env (MemoGlobal (tab, key) :: stack) t
+             | None ->
+               if cfg.steps.hnf then norm cfg env stack t
+               else
+                 let tab =
+                   match !gv with
+                   | Some tab -> tab
+                   | None -> let tab = HashTable.create 16 in gv := Some tab; tab
+                 in
+                 norm (weak_cfg cfg) env (MemoGlobal (tab, key, cfg) :: stack) t
          in
          log_unfolding cfg (fun () -> Format.print2 " >> Unfolded %s to %s\n" (show t0) (show t));
          maybe_warn_if_unfolding_plugin ();
@@ -2275,7 +2268,8 @@ and handle_norm_request (cfg:Cfg.cfg) env stack (k : norm_request_kind) (hd : te
                                                   ; unfold_fully = None
                                                   ; do_not_unfold_pure_lets = false };
                             delta_level=[Unfold delta_constant];
-                            normalize_pure_lets=true} in
+                            normalize_pure_lets=true;
+                            global_values=None} in
       let s_t = norm cfg' s_env [] s_t in
       begin match parse_steps s_t with
       | Some s ->
@@ -2331,7 +2325,8 @@ and handle_norm_request (cfg:Cfg.cfg) env stack (k : norm_request_kind) (hd : te
                                     with in_full_norm_request=true;
                                           for_extraction=cfg.steps.for_extraction})
                       ; delta_level = delta_level
-                      ; normalize_pure_lets = true } in
+                      ; normalize_pure_lets = true
+                      ; global_values = None } in
     (* We reduce the term in an empty stack to prevent unwanted interactions.
     Later, we rebuild the normalized term with the current stack. This is
     not a tail-call, but this happens rarely enough that it should not be a problem. *)
@@ -3038,10 +3033,10 @@ and rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
         else (memo, List.rev rev_cargs) :: projectee_memos
       in
       resume_projector rev_cargs projectee_memos st
-    | MemoGlobal _ :: st ->
-      (* The exposed value is an open constructor over argument closures,
-         which the table of closed values cannot hold: skip caching it. *)
-      resume_projector rev_cargs projectee_memos st
+    | MemoGlobal _ :: _ ->
+      (* The definition's whole value is wanted for the table: evaluate the
+         arguments rather than selecting one closure. *)
+      None
     | Projector (cfg0, projectee_env, _, args, n_indexed,
                  d, is_disc, idx, r) :: st ->
       (match (U.un_uinst t).n with
@@ -3213,12 +3208,14 @@ and do_rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
         log cfg  (fun () -> Format.print1 "\tSet memo %s\n" (show t));
         rebuild cfg env stack t
 
-      | MemoGlobal (tab, key)::stack ->
+      | MemoGlobal (tab, key, cfg)::stack ->
         HashTable.add tab key t;
         log cfg (fun () -> Format.print2 "\tSet global value %s = %s\n" key (show t));
-        (* A value that may still reduce, e.g. a function exposed under an
+        (* The value is weak: a strong caller normalizes it further, and a
+           value that may still reduce, e.g. a function exposed under an
            ascription, is normalized again against its arguments. *)
-        if maybe_weakly_reduced t && (match stack with Arg _ :: _ -> true | _ -> false)
+        if maybe_weakly_reduced t
+           && (not cfg.steps.weak || (match stack with Arg _ :: _ -> true | _ -> false))
         then norm cfg env stack t
         else rebuild cfg env stack t
 
@@ -3451,7 +3448,7 @@ and do_rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
                     dont_unfold_attr = None;
              }
              in
-            ({cfg with delta_level=new_delta; steps=steps; strong=true})
+            ({cfg with delta_level=new_delta; steps=steps; strong=true; global_values=None})
           in
           let norm_or_whnf env t =
             if whnf
