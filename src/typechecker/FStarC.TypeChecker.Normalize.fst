@@ -560,10 +560,15 @@ let weak_cfg (cfg:Cfg.cfg) : ML Cfg.cfg =
 
    It sets [weak], not just [hnf]: otherwise the result would land in the memo
    cell of the enclosing strong normalization and the two modes would evict
-   each other's memos, which is exactly the pathology of issue #4394. *)
+   each other's memos, which is exactly the pathology of issue #4394.
+
+   Under [cbv] the scrutinee is evaluated like any value, to weak normal form,
+   so a top-level definition is evaluated once in full and recorded in the
+   context's table. *)
 let whnf_cfg_cache : ref (option (Cfg.cfg & Cfg.cfg)) = mk_ref None
 
 let whnf_cfg (cfg:Cfg.cfg) : ML Cfg.cfg =
+  if cfg.steps.cbv then weak_cfg cfg else
   if cfg.steps.weak && cfg.steps.hnf then cfg
   else
     match !whnf_cfg_cache with

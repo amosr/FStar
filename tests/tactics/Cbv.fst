@@ -44,3 +44,12 @@ let _ = assert True by (
 let _ = assert True by (
   let t = norm_term [weak; delta; zeta; iota; primops] (`naturals) in
   guard (not (term_eq (first_implicit t) (`nat))))
+
+type pair = { first : int; second : int }
+let record = { first = 1 + 1; second = 2 + 3 }
+
+(* Projecting a top-level definition evaluates it in full, once per context. *)
+let _ = assert True by (
+  let ctx = new_norm_ctx steps in
+  guard (term_eq (norm_term_with ctx (`record.first)) (`2));
+  guard (term_eq (norm_term_with ctx (`(record.second + record.first))) (`7)))
