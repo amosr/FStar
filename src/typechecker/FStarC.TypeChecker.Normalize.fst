@@ -1154,24 +1154,23 @@ let decide_unfolding cfg stack fv qninfo =
 
     | Should_unfold_once ->
         let Some once = cfg.steps.unfold_once in
-        let cfg' = { cfg with steps = {
-                     cfg.steps with unfold_once =
-                     Some <| List.filter (fun lid -> not (S.fv_eq_lid fv lid)) once };
-                     global_values = None } in
+        let steps = { cfg.steps with unfold_once =
+                      Some <| List.filter (fun lid -> not (S.fv_eq_lid fv lid)) once } in
+        let cfg' = { cfg with steps = steps; global_values = None } in
         // Unfold only once. Keep the stack, but remove the lid from the step.
         Some (Some cfg', stack)
 
     | Should_unfold_fully ->
         // Unfolding fully, use new cfg with more steps and keep old one in stack
-        let cfg' =
-            { cfg with steps = { cfg.steps with
-                       unfold_only  = None
-                     ; unfold_fully = None
-                     ; unfold_attr  = None
-                     ; unfold_qual  = None
-                     ; unfold_namespace = None
-                     ; unfold_until = Some delta_constant };
-              global_values = None } in
+        let steps =
+            { cfg.steps with
+              unfold_only  = None
+            ; unfold_fully = None
+            ; unfold_attr  = None
+            ; unfold_qual  = None
+            ; unfold_namespace = None
+            ; unfold_until = Some delta_constant } in
+        let cfg' = { cfg with steps = steps; global_values = None } in
 
         (* Take care to not change the stack's head if there's a universe
          * instantiation, but we do need to keep the old cfg. *)
