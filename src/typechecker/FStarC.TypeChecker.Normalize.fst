@@ -486,7 +486,7 @@ type stack_elt =
  | Match    of env & option match_returns_ascription & branches & option residual_comp & cfg & Range.t
  | Abs      of env & binders & env & option residual_comp & Range.t //the second env is the first one extended with the binders, for reducing the option comp
  | App      of env & term & aqual & Range.t
- | CBVApp   of env & term & aqual & Range.t
+ | CBVLet   of env & letbinding & term & Range.t //a let whose definiens is being evaluated first; the let's env, binding and body
  | Meta     of env & S.metadata & Range.t
  | Let      of env & binders & letbinding & Range.t
 type stack = list stack_elt
@@ -624,7 +624,7 @@ instance showable_stack_elt : showable stack_elt = {
           | UnivArgs us -> "UnivArgs " ^ show us
           | Match   _ -> "Match"
           | App (_, t,_,_) -> Format.fmt1 "App %s" (show t)
-          | CBVApp (_, t,_,_) -> Format.fmt1 "CBVApp %s" (show t)
+          | CBVLet (_, lb,_,_) -> Format.fmt1 "CBVLet %s" (show lb.lbname)
           | Meta (_, m,_) -> "Meta"
           | Let  _ -> "Let");
 }
@@ -869,15 +869,6 @@ let is_shadow_app (fv:fv) (prim_step:PO.primitive_step) (reduced:term) : ML bool
    | Tm_uinst ({n=Tm_fvar fv'}, _) -> S.fv_eq fv fv'
    | _ -> false)
 
-(* [EvalExn]: strip the monadic markers and ascriptions around a normalized
-   [EXN] definiens to expose the computation it denotes. *)
-let rec exn_strip (t:term) : ML term =
-  match (SS.compress t).n with
-  | Tm_meta {tm; meta=Meta_monadic _}
-  | Tm_meta {tm; meta=Meta_monadic_lift _}
-  | Tm_ascribed {tm} -> exn_strip tm
-  | _ -> t
-
 (* [Cbv]: a closure for the value [v], already normalized. Its memo is
    filled, so that looking it up does not normalize it again. *)
 let value_closure cfg (v:term) : ML closure =
@@ -922,7 +913,7 @@ let reduce_primops (norm_cb:cfg -> EMB.norm_cb) (cb_cfg:cfg) cfg (env:env) tm : 
                      monadic markers, which would hide e.g. a literal. *)
                   let args_1 =
                     if cfg.steps.eval_exn && not cfg.steps.for_extraction
-                    then List.map (fun (a, q) -> exn_strip a, q) args_1
+                    then List.map (fun (a, q) -> U.unmeta a, q) args_1
                     else args_1 in
                   log_primops cfg (fun () -> Format.print1 "primop: trying to reduce <%s>\n" (show tm));
                   let psc : PO.psc = {
@@ -1034,9 +1025,15 @@ let should_reify cfg stack =
         cfg.steps.reify_
     | _ -> false
 
+(* [EvalExn]: an EXN let, evaluated call-by-value. *)
+let is_eval_exn_let cfg (lb:letbinding) : ML bool =
+  cfg.steps.eval_exn
+  && not cfg.steps.for_extraction
+  && Ident.lid_equals lb.lbeff PC.effect_EXN_lid
+
 (* [raise e] and [failwith msg] never return. *)
 let is_exn_raise (t:term) : ML bool =
-  let hd, _ = U.head_and_args_full (exn_strip t) in
+  let hd, _ = U.head_and_args_full (U.unmeta t) in
   match (U.un_uinst (SS.compress hd)).n with
   | Tm_fvar fv -> fv_eq_lid fv PC.exn_raise_lid || fv_eq_lid fv (PC.failwith_lid ())
   | _ -> false
@@ -1055,7 +1052,7 @@ let rec is_exn_value cfg (t:term) : ML bool =
     | _ -> false
   in
   lifted_from_pure t ||
-  (let t = exn_strip t in
+  (let t = U.unmeta t in
   match t.n with
   | Tm_constant _ | Tm_abs _ | Tm_name _ | Tm_type _ | Tm_arrow _
   | Tm_refine _ | Tm_quoted _ | Tm_lazy _ -> true
@@ -1701,7 +1698,7 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
             | Projector _::_
             | Let _ :: _
             | App _ :: _
-            | CBVApp _ :: _
+            | CBVLet _ :: _
             | Abs _ :: _
             | [] ->
               fallback ()
@@ -1897,36 +1894,6 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
             rebuild cfg env stack t
 
           | Tm_let {lbs=(false, [lb]); body} ->
-            (* Keep the let, normalizing its parts. [def] is the definiens if
-               it was already normalized. *)
-            let keep_let (def : option term) : ML term =
-              if cfg.steps.weak
-              then (log cfg (fun () -> Format.print_string "+++ Not touching Tm_let\n");
-                    let t' = closure_as_term cfg env t in
-                    match def, (SS.compress t').n with
-                    | Some def, Tm_let {lbs=(false, [lb']); body=body'} ->
-                      rebuild cfg env stack
-                        (S.mk (Tm_let {lbs=(false, [{lb' with lbdef=def}]); body=body'}) t.pos)
-                    | _ -> rebuild cfg env stack t')
-              else
-                 let bs, body = Subst.open_term [lb.lbname |> Inl?.v |> S.mk_binder] body in
-                 log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- type");
-                 let ty = norm cfg env [] lb.lbtyp in
-                 let lbname =
-                    let x = (List.hd bs).binder_bv in
-                    Inl ({x with sort=ty}) in
-                 log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- definiens\n");
-                 let lbdef = match def with Some def -> def | None -> norm cfg env [] lb.lbdef in
-                 let lb = {lb with lbname=lbname;
-                                   lbtyp=ty;
-                                   lbdef;
-                                   lbattrs=List.map (norm cfg env []) lb.lbattrs} in
-                 let env' = bs |> List.fold_left (fun env _ -> dummy () ::env) env in
-                 log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- body\n");
-                 let cfg' = { cfg with strong = true } in
-                 let body_norm = norm cfg' env' (Let (env, bs, lb, t.pos) :: []) body in
-                 rebuild cfg env stack body_norm
-            in
             if Cfg.should_reduce_local_let cfg lb
             then let binder = S.mk_binder (Inl?.v lb.lbname) in
                  (* If this let is effectful, and marked with @inline_let
@@ -1947,32 +1914,15 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
             (* This is important for tactics, see issue #1594 *)
             (* [lbeff] is already a root effect (ToSyntax resolves effect
                abbreviations away), so there is nothing to normalize here. *)
-            else if cfg.steps.tactics
-                    && (U.is_div_effect lb.lbeff || U.is_ndet_effect lb.lbeff)
-            then let ffun = S.mk_Tm_abs [S.mk_binder (lb.lbname |> Inl?.v)] body None t.pos in
-                 let stack = (CBVApp (env, ffun, Q_Explicit, t.pos)) :: stack in
-                 log cfg (fun () -> Format.print_string "+++ Evaluating DIV Tm_let\n");
+            (* [EvalExn] evaluates EXN lets call-by-value too. *)
+            else if (cfg.steps.tactics
+                     && (U.is_div_effect lb.lbeff || U.is_ndet_effect lb.lbeff))
+                    || is_eval_exn_let cfg lb
+            then let stack = CBVLet (env, lb, body, t.pos) :: stack in
+                 log cfg (fun () -> Format.print_string "+++ Evaluating effectful Tm_let\n");
                  norm cfg env stack lb.lbdef
 
-            (* [EvalExn]: evaluate an EXN let call-by-value. Only a value is
-               substituted, so a stuck definiens is neither duplicated nor
-               dropped; a [raise] skips the rest of the computation. *)
-            else if cfg.steps.eval_exn
-                    && not cfg.steps.for_extraction
-                    && Ident.lid_equals lb.lbeff PC.effect_EXN_lid
-            then let def = norm cfg env [] lb.lbdef in
-                 if is_exn_raise def
-                 then (log cfg (fun () -> Format.print_string "+++ EXN Tm_let raises\n");
-                       rebuild cfg env stack def)
-                 else if is_exn_value cfg def
-                 then let binder = S.mk_binder (Inl?.v lb.lbname) in
-                      let def = exn_strip def in
-                      let env = (Some binder, Clos(env, def, fresh_cfg_memo(), false), fresh_memo ())::env in
-                      log cfg (fun () -> Format.print_string "+++ Evaluating EXN Tm_let\n");
-                      norm cfg env stack body
-                 else keep_let (Some def)
-
-            else keep_let None
+            else norm_let cfg env stack t lb body None
 
           | Tm_let {lbs=(true, lbs); body} when should_reify cfg stack ->
             (* [reify (let rec f = .. in e)] ~> [let rec f = .. in reify e].
@@ -2149,6 +2099,37 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
                                   (show t.pos) (show t));
           let t = Errors.with_ctx "inlining" (fun () -> closure_as_term cfg env t) in
           rebuild cfg env stack t
+
+(* Keep the non-recursive let [t] of [lb] in [body], normalizing its parts.
+   [def] is the definiens if it was already normalized. *)
+and norm_let (cfg:cfg) (env:env) (stack:stack) (t:term) (lb:letbinding) (body:term)
+             (def:option term) : ML term =
+  if cfg.steps.weak
+  then (log cfg (fun () -> Format.print_string "+++ Not touching Tm_let\n");
+        let t' = closure_as_term cfg env t in
+        match def, (SS.compress t').n with
+        | Some def, Tm_let {lbs=(false, [lb']); body=body'} ->
+          rebuild cfg env stack
+            (S.mk (Tm_let {lbs=(false, [{lb' with lbdef=def}]); body=body'}) t.pos)
+        | _ -> rebuild cfg env stack t')
+  else
+    let bs, body = Subst.open_term [lb.lbname |> Inl?.v |> S.mk_binder] body in
+    log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- type");
+    let ty = norm cfg env [] lb.lbtyp in
+    let lbname =
+       let x = (List.hd bs).binder_bv in
+       Inl ({x with sort=ty}) in
+    log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- definiens\n");
+    let lbdef = match def with Some def -> def | None -> norm cfg env [] lb.lbdef in
+    let lb = {lb with lbname=lbname;
+                      lbtyp=ty;
+                      lbdef;
+                      lbattrs=List.map (norm cfg env []) lb.lbattrs} in
+    let env' = bs |> List.fold_left (fun env _ -> dummy () ::env) env in
+    log cfg (fun () -> Format.print_string "+++ Normalizing Tm_let -- body\n");
+    let cfg' = { cfg with strong = true } in
+    let body_norm = norm cfg' env' (Let (env, bs, lb, t.pos) :: []) body in
+    rebuild cfg env stack body_norm
 
 (* NOTE: we do not need any environment here, since an fv does not
  * have any free indices. Hence, we use empty_env as environment when needed. *)
@@ -3417,8 +3398,19 @@ and do_rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
         let t = S.extend_app head (t,aq) r in
         rebuild cfg env stack t
 
-      | CBVApp(env', head, aq, r)::stack ->
-        norm cfg env' (Arg (Clos (env, t, fresh_cfg_memo (), false), aq, t.pos) :: stack) head
+      | CBVLet(env', lb, body, r)::stack ->
+        (* [EvalExn] only substitutes a value, so that a stuck definiens is
+           neither duplicated nor dropped, and a [raise] skips the rest of the
+           computation. *)
+        if is_eval_exn_let cfg lb && is_exn_raise t
+        then (log cfg (fun () -> Format.print_string "+++ EXN Tm_let raises\n");
+              rebuild cfg env stack t)
+        else if is_eval_exn_let cfg lb && not (is_exn_value cfg t)
+        then norm_let cfg env' stack (S.mk (Tm_let {lbs=(false, [lb]); body}) r) lb body (Some t)
+        else
+          let t = if is_eval_exn_let cfg lb then U.unmeta t else t in
+          let binder = S.mk_binder (Inl?.v lb.lbname) in
+          norm cfg ((Some binder, Clos (env, t, fresh_cfg_memo (), false), fresh_memo ()) :: env') stack body
 
       | Match(env', asc_opt, branches, lopt, cfg, r) :: stack ->
         let lopt = Option.map (norm_residual_comp cfg env') lopt in
