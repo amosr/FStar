@@ -936,7 +936,7 @@ let new_norm_ctx (s : list NormSteps.norm_step) : ML (tac norm_ctx) =
     let steps = [Env.Reify; Env.DontUnfoldAttr [PC.tac_opaque_attr]]@(Cfg.translate_norm_steps s) in
     return (N.new_norm_ctx steps ps.main_context)
 
-let norm_with (ctx : norm_ctx) : ML (tac unit) =
+let norm_with_ctx (ctx : norm_ctx) : ML (tac unit) =
     let! goal = cur_goal in
     if_verbose (fun () -> Format.print1 "norm: witness = %s\n" (show (goal_witness goal))) ;!
     let t = N.normalize_with_ctx ctx (goal_env goal) (goal_type goal) in
@@ -944,9 +944,9 @@ let norm_with (ctx : norm_ctx) : ML (tac unit) =
 
 let norm (s : list NormSteps.norm_step)  : ML (tac unit) =
     let! ctx = new_norm_ctx s in
-    norm_with ctx
+    norm_with_ctx ctx
 
-let __norm_term_env_with
+let __norm_term_env_with_ctx
   (well_typed:bool) (ctx : norm_ctx) (e : env) (t : term)
   : ML (tac term)
 = wrap_err "norm_term" <| (
@@ -963,15 +963,15 @@ let __norm_term_env_with
     return t
     )
 
-let norm_term_env_with ctx e t = __norm_term_env_with false ctx e t
-let refl_norm_well_typed_term_with ctx e t = __norm_term_env_with true ctx e t
+let norm_term_env_with_ctx ctx e t = __norm_term_env_with_ctx false ctx e t
+let refl_norm_well_typed_term_with_ctx ctx e t = __norm_term_env_with_ctx true ctx e t
 
 let norm_term_env e s t =
     let! ctx = new_norm_ctx s in
-    norm_term_env_with ctx e t
+    norm_term_env_with_ctx ctx e t
 let refl_norm_well_typed_term e s t =
     let! ctx = new_norm_ctx s in
-    refl_norm_well_typed_term_with ctx e t
+    refl_norm_well_typed_term_with_ctx ctx e t
 
 let refine_intro () : ML (tac unit) = wrap_err "refine_intro" <| (
     let! g = cur_goal in
@@ -1537,7 +1537,7 @@ let var_retype (b : RD.binding) : ML (tac unit) = wrap_err "binder_retype" <| (
                           (Some goal_sc)
     )
 
-let norm_binding_type_with (ctx : norm_ctx) (b : RD.binding) : ML (tac unit) = wrap_err "norm_binding_type" <| (
+let norm_binding_type_with_ctx (ctx : norm_ctx) (b : RD.binding) : ML (tac unit) = wrap_err "norm_binding_type" <| (
     let! goal = cur_goal in
     let bv = binding_to_bv b in
     match split_env bv (goal_env goal) with
@@ -1551,7 +1551,7 @@ let norm_binding_type_with (ctx : norm_ctx) (b : RD.binding) : ML (tac unit) = w
 
 let norm_binding_type (s : list NormSteps.norm_step) (b : RD.binding) : ML (tac unit) =
     let! ctx = new_norm_ctx s in
-    norm_binding_type_with ctx b
+    norm_binding_type_with_ctx ctx b
 
 let revert ()  : ML (tac unit) =
     let! goal = cur_goal in

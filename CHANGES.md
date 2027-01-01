@@ -574,12 +574,12 @@ Guidelines for the changelog:
 ## Tactics & Reflection
 
   * The normalizer reuses the evaluation of top-level definitions where
-    possible, within a call. New tactic primitives
-    `new_norm_ctx`, `norm_with`, `norm_term_env_with`,
-    `norm_binding_type_with` and `norm_well_typed_term_with` (and
-    `norm_term_with` in `FStar.Tactics.V2.Derived`) share these values across
-    calls: `new_norm_ctx steps` allocates a context for `steps`, and
-    normalizations with that context reuse the values computed so far. See
+    possible, within a call. New tactic primitives `new_norm_ctx`,
+    `norm_with_ctx`, `norm_term_env_with_ctx`, `norm_binding_type_with_ctx`
+    and `norm_well_typed_term_with_ctx` (and `norm_term_with_ctx` in
+    `FStar.Tactics.V2.Derived`) share these values across calls:
+    `new_norm_ctx steps` allocates a context for `steps`, and normalizations
+    with that context reuse the values computed so far. See
     `tests/micro-benchmarks/GlobalValueCache.fst`.
   * New normalization step `eval_exn` evaluates `EXN` computations (`Exn`,
     `Ex`): an effectful `let` whose definition reduces to a value is

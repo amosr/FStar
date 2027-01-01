@@ -129,25 +129,25 @@ let _ = assert_norm (compute arithmetic == 6)
 (* A context is reused across normalizations. *)
 let _ = assert True by (
   let ctx = new_norm_ctx [delta; iota; zeta; primops; unascribe] in
-  let t = norm_term_with ctx (`node20) in
+  let t = norm_term_with_ctx ctx (`node20) in
   guard (term_eq t (`1048576));
-  let t = norm_term_with ctx (`(node20 + a)) in
+  let t = norm_term_with_ctx ctx (`(node20 + a)) in
   guard (term_eq t (`3049576));
-  let t = norm_term_with ctx (`(identity node19)) in
+  let t = norm_term_with_ctx ctx (`(identity node19)) in
   guard (term_eq t (`524288)))
 
 (* Values are recorded weakly: a strong normalization continues from the
    value that a match scrutinee recorded, under the lambda. *)
 let _ = assert True by (
   let ctx = new_norm_ctx [delta; iota; zeta; primops] in
-  let t = norm_term_with ctx (`(match functions with | [] -> 0 | _ :: _ -> 1)) in
+  let t = norm_term_with_ctx ctx (`(match functions with | [] -> 0 | _ :: _ -> 1)) in
   guard (term_eq t (`1));
-  let t = norm_term_with ctx (`functions) in
+  let t = norm_term_with_ctx ctx (`functions) in
   let expected = norm_term [delta; iota; zeta; primops] (`functions_value) in
   guard (term_eq t expected))
 
 let _ = assert (node20 == 1048576) by (
   let ctx = new_norm_ctx [delta; iota; zeta; primops] in
-  norm_with ctx;
+  norm_with_ctx ctx;
   trefl ())
 #pop-options

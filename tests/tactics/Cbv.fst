@@ -51,5 +51,5 @@ let record = { first = 1 + 1; second = 2 + 3 }
 (* Projecting a top-level definition evaluates it in full, once per context. *)
 let _ = assert True by (
   let ctx = new_norm_ctx steps in
-  guard (term_eq (norm_term_with ctx (`record.first)) (`2));
-  guard (term_eq (norm_term_with ctx (`(record.second + record.first))) (`7)))
+  guard (term_eq (norm_term_with_ctx ctx (`record.first)) (`2));
+  guard (term_eq (norm_term_with_ctx ctx (`(record.second + record.first))) (`7)))
