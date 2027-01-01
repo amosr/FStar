@@ -1681,9 +1681,14 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
               log cfg  (fun () -> Format.print1 "\tSet memo %s\n" (show t));
               norm cfg env stack t
 
-            | MemoGlobal (_, _, cfg) :: stack ->
-              (* A definition whose value is a function is not cached *)
-              norm cfg env stack t
+            | MemoGlobal (tab, key, cfg') :: stack ->
+              (* A definition whose value is a function: record the closed
+                 abstraction, so that the computation that produced it is
+                 not repeated. *)
+              let v = closure_as_term cfg env t in
+              HashTable.add tab key v;
+              log cfg (fun () -> Format.print2 "\tSet global value %s = %s\n" key (show v));
+              norm cfg' env stack t
 
             | Meta _::_ ->
               //
@@ -2193,17 +2198,22 @@ and do_unfold_fv (cfg:Cfg.cfg) stack (t0:term) (qninfo : qninfo) (f:fv) : ML ter
             later ones reuse it. A strong cfg evaluates the definition weakly
             and continues from its value. A head-normal-form cfg only reads
             the table, so that projecting one field of a definition does not
-            evaluate the others. Functions are not cached, their bodies are
+            evaluate the others. Abstractions are not cached, their bodies are
             evaluated per application anyway, nor definitions that are
-            already values. *)
+            already values; a definition that evaluates to a function is. *)
          let evaluate env stack (us : universes) (t : term) : ML term =
            if not (worth_caching t) then norm cfg env stack t else
            match cfg.global_values with
            | None -> norm cfg env stack t
            | Some gv ->
+             let tab =
+               match !gv with
+               | Some tab -> tab
+               | None -> let tab = HashTable.create 16 in gv := Some tab; tab
+             in
              let key = Ident.string_of_lid f.fv_name ^
                        (if Nil? us then "" else "@" ^ show us) in
-             match (match !gv with Some tab -> HashTable.try_find tab key | None -> None) with
+             match HashTable.try_find tab key with
              | Some v ->
                log_unfolding cfg (fun () -> Format.print1 " >> Reusing the value of %s\n" key);
                if maybe_weakly_reduced v
@@ -2211,13 +2221,7 @@ and do_unfold_fv (cfg:Cfg.cfg) stack (t0:term) (qninfo : qninfo) (f:fv) : ML ter
                else rebuild cfg empty_env stack v
              | None ->
                if cfg.steps.hnf then norm cfg env stack t
-               else
-                 let tab =
-                   match !gv with
-                   | Some tab -> tab
-                   | None -> let tab = HashTable.create 16 in gv := Some tab; tab
-                 in
-                 norm (weak_cfg cfg) env (MemoGlobal (tab, key, cfg) :: stack) t
+               else norm (weak_cfg cfg) env (MemoGlobal (tab, key, cfg) :: stack) t
          in
          log_unfolding cfg (fun () -> Format.print2 " >> Unfolded %s to %s\n" (show t0) (show t));
          maybe_warn_if_unfolding_plugin ();

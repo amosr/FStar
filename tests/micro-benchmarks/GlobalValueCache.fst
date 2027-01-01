@@ -56,7 +56,33 @@ let node18 = node17 + node17
 let node19 = node18 + node18
 let node20 = node19 + node19
 
+(* Definitions whose values are functions: without sharing, [step20] takes
+   2^20 steps. *)
+let pick (f g : int -> int) : int -> int = if f 0 = g 0 then f else g
+let step0 : int -> int = fun (x:int) -> x + 1
+let step1 = pick step0 step0
+let step2 = pick step1 step1
+let step3 = pick step2 step2
+let step4 = pick step3 step3
+let step5 = pick step4 step4
+let step6 = pick step5 step5
+let step7 = pick step6 step6
+let step8 = pick step7 step7
+let step9 = pick step8 step8
+let step10 = pick step9 step9
+let step11 = pick step10 step10
+let step12 = pick step11 step11
+let step13 = pick step12 step12
+let step14 = pick step13 step13
+let step15 = pick step14 step14
+let step16 = pick step15 step15
+let step17 = pick step16 step16
+let step18 = pick step17 step17
+let step19 = pick step18 step18
+let step20 = pick step19 step19
+
 #push-options "--no_smt"
+let _ = assert_norm (compute (step20 5) == 6)
 let _ = assert_norm (compute node20 == 1048576)
 let _ = assert_norm
   (norm [primops; iota; delta; zeta; weak] node20 == 1048576)

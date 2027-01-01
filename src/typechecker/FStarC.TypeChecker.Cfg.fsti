@@ -107,7 +107,7 @@ type prim_step_set = FStarC.HashMap.t Ident.lident primitive_step
 
 (* The weak values of top-level definitions computed so far by one
    normalization context, keyed by name and universe instantiation; the table
-   is allocated when the first value is recorded. They are only valid for the
+   is allocated when a definition is first looked up. They are only valid for the
    context's policy, possibly made weak; cfgs derived with another policy
    (e.g. [unfold_once] or a nested norm request) have none. *)
 type global_values = ref (option (FStarC.HashTable.t string term))
