@@ -89,7 +89,8 @@ let rec eq_step s1 s2 : ML bool =
   | NormDebug, NormDebug
   | DefaultUnivsToZero, DefaultUnivsToZero
   | Tactics, Tactics
-  | ReduceProjections, ReduceProjections -> true
+  | ReduceProjections, ReduceProjections
+  | DelayedIrrelevant, DelayedIrrelevant -> true
   | _ -> false
 
 instance deq_step : deq step = {
@@ -135,6 +136,7 @@ let rec step_to_string (s:step) : ML string =
   | DefaultUnivsToZero -> "DefaultUnivsToZero"
   | Tactics -> "Tactics"
   | ReduceProjections -> "ReduceProjections"
+  | DelayedIrrelevant -> "DelayedIrrelevant"
   | _ -> failwith "fixme: step_to_string incomplete"
 
 instance showable_step : showable step = {
@@ -255,7 +257,7 @@ let consume_iface_todo (e:env) (consumed:list sigelt) (remaining:list sigelt) : 
     HashTable.remove e.fv_delta_depths l;
     HashTable.remove e.strict_args_tab l;
     HashTable.remove e.disc_proj_tab l);
-  if Cons? lids then HashTable.clear e.spec_arg_tab;
+  if Cons? lids then (HashTable.clear e.spec_arg_tab; HashTable.clear e.irrelevant_arg_tab);
   (* Revealing a coercion changes which ones [lookup_attr] returns, and their
      order. *)
   if consumed |> List.existsb is_coercion_sigelt then e.coercions := None;
@@ -383,6 +385,7 @@ let initial_env deps
     disc_proj_tab = HashTable.create 50;
     erasable_types_tab = HashTable.create 20;
     spec_arg_tab = HashTable.create 100;
+    irrelevant_arg_tab = HashTable.create 100;
     coercions = mk_ref None;
     speculation_memo = mk_ref [];
     enable_defer_to_tac=true;
@@ -443,6 +446,7 @@ let push_stack env : ML _ =
               disc_proj_tab=HashTable.copy env.disc_proj_tab;
               erasable_types_tab=HashTable.copy env.erasable_types_tab;
               spec_arg_tab=HashTable.copy env.spec_arg_tab;
+              irrelevant_arg_tab=HashTable.copy env.irrelevant_arg_tab;
               coercions=mk_ref !env.coercions }
 
 let pop_stack () : ML _ =
@@ -737,6 +741,7 @@ let rec add_sigelt force env se : ML _ = match se.sigel with
       (* A replacement may depend on any name in a binder type (an abstract
          type becoming concrete, say), so flush them all. *)
       HashTable.clear env.spec_arg_tab;
+      HashTable.clear env.irrelevant_arg_tab;
       add_se_to_attrtab env se
 
 and add_sigelts force env ses : ML _ =

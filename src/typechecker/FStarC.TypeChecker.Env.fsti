@@ -68,6 +68,7 @@ type step =
   | DefaultUnivsToZero // default al unresolved universe uvars to zero
   | Tactics
   | ReduceProjections
+  | DelayedIrrelevant //do not normalize irrelevant arguments when rebuilding, see FStar.NormSteps.delayed_irrelevant
 and steps = list step
 
 instance val deq_step : deq step
@@ -213,6 +214,10 @@ and env = {
      name in its binder types, so unlike the tables above it is flushed
      entirely whenever a declaration is added or revealed. *)
   spec_arg_tab:HashTable.t string (list (option term));
+  (* Per top-level name, whether each argument position is computationally
+     irrelevant (its type is non-informative), for [DelayedIrrelevant].
+     Flushed like [spec_arg_tab]. *)
+  irrelevant_arg_tab:HashTable.t string (list bool);
   (* [Overload.coercions_in_scope], for the module it was computed in. Dropped
      whenever a coercion is added or revealed, and copied by [push_stack]. *)
   coercions:ref (option (lident & list coercion_info));

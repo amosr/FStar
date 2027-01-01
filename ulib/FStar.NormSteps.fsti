@@ -163,3 +163,13 @@ val unmeta : norm_step
 val unascribe : norm_step
 
 val reduce_projections : norm_step
+
+(** Do not normalize computationally irrelevant arguments when rebuilding an
+    application of a top-level name.
+
+    An argument is irrelevant if the type of its binder in the name's type
+    is non-informative: a type, a proof ([prop], [squash]), [unit],
+    [erased] or an erasable type. Such an argument is substituted as it is,
+    whether implicit or explicit, so that types keep their abbreviations.
+    Other arguments, including implicit ones, are normalized as usual. *)
+val delayed_irrelevant : norm_step

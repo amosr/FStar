@@ -1445,7 +1445,7 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
           | Tm_fvar({ fv_qual = Some Data_ctor })
           | Tm_fvar({ fv_qual = Some (Record_ctor _) }) ->
             log_unfolding cfg (fun () -> Format.print1 " >> This is a constructor: %s\n" (show t));
-            rebuild cfg empty_env stack t
+            rebuild cfg empty_env (delay_irrelevant_args cfg t stack) t
 
           // Normalization requests
           | Tm_fvar fv when
@@ -1462,13 +1462,13 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
             match Env.delta_depth_of_qninfo cfg.tcenv fv qninfo with
             | Delta_constant_at_level 0 ->
               log_unfolding cfg (fun () -> Format.print1 " >> This is a constant: %s\n" (show t));
-              rebuild cfg empty_env stack t
+              rebuild cfg empty_env (delay_irrelevant_args cfg t stack) t
             | _ ->
               match decide_unfolding cfg stack fv qninfo with
               | Some (None, stack) -> do_unfold_fv cfg stack t qninfo fv
               | Some (Some cfg, stack) ->
                 do_unfold_fv cfg stack t qninfo fv
-              | None -> rebuild cfg empty_env stack t
+              | None -> rebuild cfg empty_env (delay_irrelevant_args cfg t stack) t
             end
 
           | Tm_quoted (qt, qi) ->
@@ -2050,7 +2050,7 @@ and do_unfold_fv (cfg:Cfg.cfg) stack (t0:term) (qninfo : qninfo) (f:fv) : ML ter
          log_unfolding cfg (fun () ->
            Format.print2 " >> No definition found for %s (delta_level = %s)\n"
              (show f) (show cfg.delta_level));
-         rebuild cfg empty_env stack t0
+         rebuild cfg empty_env (delay_irrelevant_args cfg t0 stack) t0
 
        | Some (us, t) ->
          begin
@@ -2551,6 +2551,54 @@ and spec_arg_replacements (cfg:cfg) (fv:fv) : ML (list (option term)) =
     in
     HashTable.add tab k r;
     r
+
+(* [DelayedIrrelevant]: for each binder of the top-level name [fv], whether
+   its argument is computationally irrelevant, i.e. the binder's type is
+   non-informative (a type, a proof, ...). Cached like
+   [spec_arg_replacements]. *)
+and irrelevant_args (cfg:cfg) (fv:fv) : ML (list bool) =
+  let l = S.lid_of_fv fv in
+  if Some? (find_prim_step cfg fv) then [] else
+  let tab = cfg.tcenv.irrelevant_arg_tab in
+  let k = Ident.string_of_lid l in
+  match HashTable.try_find tab k with
+  | Some r -> r
+  | None ->
+    let r =
+      match Env.try_lookup_lid cfg.tcenv l with
+      | None -> []
+      | Some ((_, ty), _) ->
+        let bs, _ = U.arrow_formals_comp ty in
+        let env' = Env.push_binders cfg.tcenv bs in
+        let cfg' = Cfg.config [UnfoldUntil delta_constant;
+                               AllowUnboundUniverses; EraseUniverses;
+                               Beta; Iota; HNF; Unascribe] env' in
+        bs |> List.map (fun (b:binder) ->
+          Env.non_informative env' (norm cfg' [] [] b.binder_bv.sort))
+    in
+    HashTable.add tab k r;
+    r
+
+(* [DelayedIrrelevant]: [t] is a top-level name about to be rebuilt with the
+   arguments on [stack]. Replace the arguments in computationally irrelevant
+   positions by their unnormalized terms, memoized so that rebuilding uses
+   them as they are. The positions are looked up once per application. *)
+and delay_irrelevant_args (cfg:cfg) (t:term) (st:stack) : ML stack =
+  if not cfg.steps.delayed_irrelevant then st else
+  let rec go (rs:list bool) (st:stack) : ML stack =
+    match rs, st with
+    | true :: rs, Arg (Clos (env_arg, tm, _, _), aq, r) :: st ->
+      let v = closure_as_term cfg env_arg tm in
+      let m = fresh_cfg_memo () in
+      memo_cell cfg m := Some (cfg, ([], v));
+      Arg (Clos ([], v, m, false), aq, r) :: go rs st
+    | false :: rs, Arg (c, aq, r) :: st -> Arg (c, aq, r) :: go rs st
+    | _ -> st
+  in
+  match (U.un_uinst (SS.compress t)).n, st with
+  | Tm_fvar fv, UnivArgs (us, r) :: st -> UnivArgs (us, r) :: go (irrelevant_args cfg fv) st
+  | Tm_fvar fv, Arg _ :: _ -> go (irrelevant_args cfg fv) st
+  | _ -> st
 
 (* Whether we are normalizing code that is about to be extracted. *)
 and erasing_spec_args (cfg:cfg) : ML bool =
