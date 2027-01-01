@@ -1030,50 +1030,52 @@ let is_eval_exn_let cfg (lb:letbinding) : ML bool =
   cfg.steps.eval_exn
   && Ident.lid_equals lb.lbeff PC.effect_EXN_lid
 
-(* [raise e] and [failwith msg] never return. *)
-let is_exn_raise (t:term) : ML bool =
-  let hd, _ = U.head_and_args_full (U.unmeta t) in
-  match (U.un_uinst (SS.compress hd)).n with
-  | Tm_fvar fv -> fv_eq_lid fv PC.exn_raise_lid || fv_eq_lid fv (PC.failwith_lid ())
-  | _ -> false
+(* What the evaluated definiens of an EXN let turned out to be. *)
+type exn_result =
+  | ExnRaise of term  (* [raise e] or [failwith msg]: the rest never runs *)
+  | ExnValue of term  (* a value, or a pure computation, without its labels *)
+  | ExnStuck          (* a pending effectful computation *)
 
-(* A value: substituting it for a variable neither duplicates nor drops an
-   effect. A top-level name is one unless it is defined by an effectful
-   [let]. A pure computation lifted into an effect has no effect either. *)
-let rec is_exn_value cfg (t:term) : ML bool =
-  let rec lifted_from_pure (t:term) : ML bool =
+(* The normalizer puts the monadic label of a computation back on its result
+   (see [reduce_impure_comp]), so a label does not tell whether evaluation
+   finished: look under the labels. Under a pure computation lifted into the
+   effect, anything is a value. Otherwise so is a literal, an abstraction, a
+   name, a top-level name that is not defined by an effectful [let], or a
+   constructor application, whose arguments are pure as the typechecker binds
+   effectful arguments first. *)
+let take_exn_value cfg (t:term) : ML exn_result =
+  let rec strip (pure:bool) (t:term) : ML (bool & term) =
     match (SS.compress t).n with
-    | Tm_meta {meta=Meta_monadic_lift (m, _, _)}
-    | Tm_meta {meta=Meta_monadic (m, _)} when U.is_pure_or_ghost_effect m -> true
-    | Tm_meta {tm; meta=Meta_monadic _}
-    | Tm_meta {tm; meta=Meta_monadic_lift _}
-    | Tm_ascribed {tm} -> lifted_from_pure tm
-    | _ -> false
+    | Tm_meta {tm; meta=Meta_monadic_lift (m, _, _)}
+    | Tm_meta {tm; meta=Meta_monadic (m, _)} -> strip (pure || U.is_pure_or_ghost_effect m) tm
+    | Tm_meta {tm}
+    | Tm_ascribed {tm} -> strip pure tm
+    | _ -> pure, t
   in
-  lifted_from_pure t ||
-  (let t = U.unmeta t in
-  match t.n with
-  | Tm_constant _ | Tm_abs _ | Tm_name _ | Tm_type _ | Tm_arrow _
-  | Tm_refine _ | Tm_quoted _ | Tm_lazy _ -> true
-  | Tm_fvar _ | Tm_uinst _ ->
-    begin match (U.un_uinst t).n with
-    | Tm_fvar fv ->
+  let pure, v = strip false t in
+  let hd, _ = U.head_and_args_full v in
+  let hd = U.un_uinst (SS.compress hd) in
+  match hd.n with
+  | Tm_fvar fv when fv_eq_lid fv PC.exn_raise_lid || fv_eq_lid fv (PC.failwith_lid ()) ->
+    ExnRaise t
+  | _ when pure -> ExnValue v
+  | _ ->
+    match (SS.compress v).n, hd.n with
+    | Tm_constant _, _ | Tm_abs _, _ | Tm_name _, _ | Tm_type _, _ | Tm_arrow _, _
+    | Tm_refine _, _ | Tm_quoted _, _ | Tm_lazy _, _ ->
+      ExnValue v
+    | Tm_app _, Tm_fvar {fv_qual=Some Data_ctor}
+    | Tm_app _, Tm_fvar {fv_qual=Some (Record_ctor _)} ->
+      ExnValue v
+    | Tm_fvar fv, _
+    | Tm_uinst _, Tm_fvar fv ->
       begin match Env.lookup_qname cfg.tcenv (S.lid_of_fv fv) with
-      | Some (Inr ({sigel = Sig_let {lbs=(_, lbs)}}, _), _) ->
-        lbs |> List.for_all (fun lb -> U.is_pure_or_ghost_effect lb.lbeff)
-      | _ -> true
+      | Some (Inr ({sigel = Sig_let {lbs=(_, lbs)}}, _), _)
+        when not (lbs |> List.for_all (fun lb -> U.is_pure_or_ghost_effect lb.lbeff)) ->
+        ExnStuck
+      | _ -> ExnValue v
       end
-    | _ -> false
-    end
-  | Tm_app _ ->
-    let hd, args = U.head_and_args_full t in
-    begin match (U.un_uinst (SS.compress hd)).n with
-    | Tm_fvar {fv_qual=Some Data_ctor}
-    | Tm_fvar {fv_qual=Some (Record_ctor _)} ->
-      args |> List.for_all (fun (a, _) -> is_exn_value cfg a)
-    | _ -> false
-    end
-  | _ -> false)
+    | _ -> ExnStuck
 
 // GM: What is this meant to decide?
 let rec maybe_weakly_reduced tm :  ML bool =
@@ -3401,15 +3403,19 @@ and do_rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
         (* [EvalExn] only substitutes a value, so that a stuck definiens is
            neither duplicated nor dropped, and a [raise] skips the rest of the
            computation. *)
-        if is_eval_exn_let cfg lb && is_exn_raise t
-        then (log cfg (fun () -> Format.print_string "+++ EXN Tm_let raises\n");
-              rebuild cfg env stack t)
-        else if is_eval_exn_let cfg lb && not (is_exn_value cfg t)
-        then norm_let cfg env' stack (S.mk (Tm_let {lbs=(false, [lb]); body}) r) lb body (Some t)
-        else
-          let t = if is_eval_exn_let cfg lb then U.unmeta t else t in
+        let bind (v:term) =
           let binder = S.mk_binder (Inl?.v lb.lbname) in
-          norm cfg ((Some binder, Clos (env, t, fresh_cfg_memo (), false), fresh_memo ()) :: env') stack body
+          norm cfg ((Some binder, Clos (env, v, fresh_cfg_memo (), false), fresh_memo ()) :: env') stack body
+        in
+        if not (is_eval_exn_let cfg lb) then bind t else
+        begin match take_exn_value cfg t with
+        | ExnRaise t ->
+          log cfg (fun () -> Format.print_string "+++ EXN Tm_let raises\n");
+          rebuild cfg env stack t
+        | ExnValue v -> bind v
+        | ExnStuck ->
+          norm_let cfg env' stack (S.mk (Tm_let {lbs=(false, [lb]); body}) r) lb body (Some t)
+        end
 
       | Match(env', asc_opt, branches, lopt, cfg, r) :: stack ->
         let lopt = Option.map (norm_residual_comp cfg env') lopt in
