@@ -447,6 +447,7 @@ let steps_unmeta          = mk_norm_step_lid "unmeta"
 let steps_reduce_projections = mk_norm_step_lid "reduce_projections"
 let steps_eval_exn        = mk_norm_step_lid "eval_exn"
 let steps_cbv             = mk_norm_step_lid "cbv"
+let steps_delayed_implicits = mk_norm_step_lid "delayed_implicits"
 
 (* attributes *)
 let deprecated_attr = pconst "deprecated"

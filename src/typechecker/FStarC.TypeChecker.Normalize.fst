@@ -3250,9 +3250,11 @@ and do_rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
         let t = S.extend_app t (closure_as_term cfg env_arg tm, aq) r in
         rebuild cfg env stack t
 
-      (* [Cbv]: an implicit argument, usually a type, is not normalized. *)
+      (* [Cbv], [DelayedImplicits]: an implicit argument, usually a type, is
+         not normalized. *)
       | Arg (Clos(env_arg, tm, _, _), Q_Implicit, r) :: stack
-            when cfg.steps.cbv && not (is_partial_primop_app cfg t) ->
+            when (cfg.steps.cbv || cfg.steps.delayed_implicits)
+                 && not (is_partial_primop_app cfg t) ->
         let t = S.extend_app t (closure_as_term cfg env_arg tm, Q_Implicit) r in
         rebuild cfg env stack t
 

@@ -188,3 +188,10 @@ val eval_exn : norm_step
     Like any call-by-value evaluation, this evaluates bindings that are
     never used. *)
 val cbv : norm_step
+(** Do not normalize implicit arguments when rebuilding an application.
+
+    An implicit argument, usually a type, is substituted as it is, so that
+    it keeps its abbreviations: with [delta], [list nat] stays [list nat]
+    rather than becoming [list (i:int{i >= 0})]. Explicit arguments are
+    normalized as usual. *)
+val delayed_implicits : norm_step

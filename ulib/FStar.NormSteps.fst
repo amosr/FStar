@@ -29,6 +29,7 @@ type norm_step =
   | ReduceProjections
   | EvalExn // Evaluate [EXN] computations: substitute values and propagate [raise]
   | Cbv // Evaluate explicit arguments and lets before substituting them; leave implicit arguments
+  | DelayedImplicits // Do not normalize implicit arguments when rebuilding an application
 
 irreducible
 let simplify = Simpl
@@ -95,3 +96,6 @@ let eval_exn = EvalExn
 
 irreducible
 let cbv = Cbv
+
+irreducible
+let delayed_implicits = DelayedImplicits

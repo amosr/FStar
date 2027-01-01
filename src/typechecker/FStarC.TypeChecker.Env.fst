@@ -92,6 +92,7 @@ let rec eq_step s1 s2 : ML bool =
   | ReduceProjections, ReduceProjections
   | EvalExn, EvalExn
   | Cbv, Cbv -> true
+  | DelayedImplicits, DelayedImplicits -> true
   | _ -> false
 
 instance deq_step : deq step = {
@@ -139,6 +140,7 @@ let rec step_to_string (s:step) : ML string =
   | ReduceProjections -> "ReduceProjections"
   | EvalExn -> "EvalExn"
   | Cbv -> "Cbv"
+  | DelayedImplicits -> "DelayedImplicits"
   | _ -> failwith "fixme: step_to_string incomplete"
 
 instance showable_step : showable step = {

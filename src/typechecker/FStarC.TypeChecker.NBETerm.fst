@@ -750,6 +750,7 @@ let e_norm_step =
         | NormSteps.Unascribe -> mkFV (lid_as_fv PC.steps_unascribe None) [] []
         | NormSteps.EvalExn -> mkFV (lid_as_fv PC.steps_eval_exn None) [] []
         | NormSteps.Cbv -> mkFV (lid_as_fv PC.steps_cbv None) [] []
+        | NormSteps.DelayedImplicits -> mkFV (lid_as_fv PC.steps_delayed_implicits None) [] []
     in
     let un cb (t0:t) : ML (option NormSteps.norm_step) =
         match t0.nbe_t with
@@ -779,6 +780,8 @@ let e_norm_step =
             Some NormSteps.EvalExn
         | FV (fv, _, []) when S.fv_eq_lid fv PC.steps_cbv ->
             Some NormSteps.Cbv
+        | FV (fv, _, []) when S.fv_eq_lid fv PC.steps_delayed_implicits ->
+            Some NormSteps.DelayedImplicits
         | FV (fv, _, [(l, _)]) when S.fv_eq_lid fv PC.steps_unfoldonly ->
             Option.bind (unembed (e_list e_string) cb l) (fun ss ->
             Some <| NormSteps.UnfoldOnly ss)
