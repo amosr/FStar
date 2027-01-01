@@ -1028,7 +1028,6 @@ let should_reify cfg stack =
 (* [EvalExn]: an EXN let, evaluated call-by-value. *)
 let is_eval_exn_let cfg (lb:letbinding) : ML bool =
   cfg.steps.eval_exn
-  && not cfg.steps.for_extraction
   && Ident.lid_equals lb.lbeff PC.effect_EXN_lid
 
 (* [raise e] and [failwith msg] never return. *)
