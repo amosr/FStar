@@ -600,6 +600,12 @@ Guidelines for the changelog:
     their abbreviations (e.g. `list nat` is not unfolded to
     `list (i:int{i >= 0})`). See `tests/tactics/DelayedImplicits.fst`.
 
+  * New normalization step `delayed_irrelevant` does not normalize the
+    computationally irrelevant arguments (types, proofs and other
+    non-informative values, according to the type of the applied top-level
+    name) when rebuilding an application. See
+    `tests/tactics/DelayedIrrelevant.fst`.
+
   * Typeclass constraints are now resolved as soon as the arguments that are
     not functional dependencies of the class are known, while checking an
     application, rather than only after all arguments are checked. So in

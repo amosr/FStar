@@ -70,6 +70,7 @@ let steps_to_string f : ML string =
     eval_exn = %s;\n\
     cbv = %s;\n\
     delayed_implicits = %s;\n\
+    delayed_irrelevant = %s;\n\
   }"
   [ f.beta |> show;
     f.iota |> show;
@@ -108,6 +109,7 @@ let steps_to_string f : ML string =
     f.eval_exn |> show;
     f.cbv |> show;
     f.delayed_implicits |> show;
+    f.delayed_irrelevant |> show;
    ]
 
 instance deq_fsteps : deq fsteps = {
@@ -148,7 +150,8 @@ instance deq_fsteps : deq fsteps = {
             f1.reduce_projections =? f2.reduce_projections &&
             f1.eval_exn =? f2.eval_exn &&
             f1.cbv =? f2.cbv &&
-            f1.delayed_implicits =? f2.delayed_implicits
+            f1.delayed_implicits =? f2.delayed_implicits &&
+            f1.delayed_irrelevant =? f2.delayed_irrelevant
             );
 }
 
@@ -191,6 +194,7 @@ let default_steps : fsteps = {
     eval_exn = false;
     cbv = false;
     delayed_implicits = false;
+    delayed_irrelevant = false;
 }
 
 let fstep_add_one s fs : ML fsteps =
@@ -245,6 +249,7 @@ let fstep_add_one s fs : ML fsteps =
     | EvalExn -> {fs with eval_exn = true}
     | Cbv -> {fs with cbv = true}
     | DelayedImplicits -> {fs with delayed_implicits = true}
+    | DelayedIrrelevant -> {fs with delayed_irrelevant = true}
 
 let to_fsteps (s : list step) : ML fsteps =
     List.fold_right fstep_add_one s default_steps
@@ -618,6 +623,7 @@ let translate_norm_step s : ML (list Env.step) = match s with
     | NormSteps.EvalExn -> [EvalExn]
     | NormSteps.Cbv -> [Cbv]
     | NormSteps.DelayedImplicits -> [DelayedImplicits]
+    | NormSteps.DelayedIrrelevant -> [DelayedIrrelevant]
 
 let translate_norm_steps s : ML (list Env.step) =
     let s = List.concatMap translate_norm_step s in

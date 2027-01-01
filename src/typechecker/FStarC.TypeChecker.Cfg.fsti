@@ -79,6 +79,7 @@ type fsteps = {
      eval_exn : bool;
      cbv : bool;
      delayed_implicits : bool;
+     delayed_irrelevant : bool;
 }
 
 instance val deq_fsteps : deq fsteps

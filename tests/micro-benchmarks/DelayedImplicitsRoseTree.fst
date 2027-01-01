@@ -30,5 +30,8 @@ let big () = build 6 4 1
 let with_delayed_implicits = assert True by (
   let _ = norm_term (delayed_implicits :: steps) (`(big ())) in ())
 
+let with_delayed_irrelevant = assert True by (
+  let _ = norm_term (delayed_irrelevant :: steps) (`(big ())) in ())
+
 let without_delayed_implicits = assert True by (
   let _ = norm_term steps (`(big ())) in ())

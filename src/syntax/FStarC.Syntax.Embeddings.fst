@@ -838,6 +838,7 @@ let steps_ReduceProjections = tconst PC.steps_reduce_projections
 let steps_EvalExn       = tconst PC.steps_eval_exn
 let steps_Cbv           = tconst PC.steps_cbv
 let steps_DelayedImplicits = tconst PC.steps_delayed_implicits
+let steps_DelayedIrrelevant = tconst PC.steps_delayed_irrelevant
 
 let e_norm_step : embedding NormSteps.norm_step =
   let open FStarC.NormSteps in
@@ -906,6 +907,8 @@ let e_norm_step : embedding NormSteps.norm_step =
                     steps_Cbv
                 | DelayedImplicits ->
                     steps_DelayedImplicits
+                | DelayedIrrelevant ->
+                    steps_DelayedIrrelevant
 
                 )
     in
@@ -970,6 +973,8 @@ let e_norm_step : embedding NormSteps.norm_step =
                     Some Cbv
                 | Tm_fvar fv, [] when S.fv_eq_lid fv PC.steps_delayed_implicits ->
                     Some DelayedImplicits
+                | Tm_fvar fv, [] when S.fv_eq_lid fv PC.steps_delayed_irrelevant ->
+                    Some DelayedIrrelevant
                 | _ -> None)
     in
     mk_emb_full

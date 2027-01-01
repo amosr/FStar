@@ -31,6 +31,7 @@ type norm_step =
   | EvalExn // Evaluate [EXN] computations: substitute values and propagate [raise]
   | Cbv // Evaluate explicit arguments and lets before substituting them; leave implicit arguments
   | DelayedImplicits // Do not normalize implicit arguments when rebuilding an application
+  | DelayedIrrelevant // Do not normalize computationally irrelevant arguments when rebuilding an application
 
 irreducible
 let simplify = Simpl
@@ -100,3 +101,6 @@ let cbv = Cbv
 
 irreducible
 let delayed_implicits = DelayedImplicits
+
+irreducible
+let delayed_irrelevant = DelayedIrrelevant
