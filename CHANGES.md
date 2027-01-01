@@ -644,6 +644,11 @@ Guidelines for the changelog:
     with that context reuse the values computed so far. See
     `tests/micro-benchmarks/GlobalValueCache.fst`.
 
+  * The normalizer also shares the normal forms of closed arguments, i.e.
+    those in which no variable is bound or occurs bound, such as the type
+    arguments of constructors, between all the occurrences of equal arguments
+    in a normalization context. See `tests/micro-benchmarks/ClosedArgRoseTree.fst`.
+
   * Typeclass constraints are now resolved as soon as the arguments that are
     not functional dependencies of the class are known, while checking an
     application, rather than only after all arguments are checked. So in

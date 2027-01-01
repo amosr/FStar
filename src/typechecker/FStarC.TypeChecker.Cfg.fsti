@@ -110,6 +110,15 @@ type prim_step_set = FStarC.HashMap.t Ident.lident primitive_step
    (e.g. [unfold_once] or a nested norm request) have none. *)
 type global_values = ref (option (FStarC.HashTable.t string term))
 
+(* The normal forms of closed arguments (see Syntax.closed_binder_free)
+   computed so far by one normalization context, keyed by the argument, each
+   with the steps, delta levels and normalize_pure_lets it was computed with
+   (see Normalize.cfg_equivalent); the table is allocated on first use. *)
+type closed_arg_table =
+  FStarC.HashTable.t term #FStarC.Syntax.Hash.deq_term #FStarC.Syntax.Hash.hashable_term
+    (list (fsteps & list Env.delta_level & bool & term))
+type closed_args = ref (option closed_arg_table)
+
 (* Large and passed to every call of the normalizer: boxed under Cherry, so
    that passing it is passing a pointer. *)
 [@@FStar.Attributes.cherry_boxed]
@@ -126,6 +135,7 @@ type cfg = {
      reifying : bool;
      compat_memo_ignore_cfg:bool; (* See #2155, #2161, #2986 *)
      global_values : option global_values; (* None if this policy unfolds no definitions *)
+     closed_args : closed_args;
 }
 
 val simplification_steps : prim_step_set

@@ -471,7 +471,10 @@ type branches = list (pat & option term & term)
 type stack_elt =
  | Arg      of closure & aqual & Range.t
  | UnivArgs of list universe & Range.t // NB: universes must be values already, no bvars allowed
- | MemoLazy of cfg_memo (env & term)
+ (* The memo of a closure to set once its value is reached and, for a closed
+    argument, the context's table of closed arguments to record it in too
+    (see [closed_arg_table]). *)
+ | MemoLazy of cfg_memo (env & term) & option (Cfg.closed_arg_table & term)
  (* Records the weak value of a top-level definition in the context's table,
     under the given key, once it is reached, then continues with the given
     cfg; see [do_unfold_fv]. *)
@@ -528,6 +531,44 @@ let cfg_equivalent (c1 c2 : Cfg.cfg) : ML bool =
   c1.delta_level =? c2.delta_level &&
   c1.normalize_pure_lets =? c2.normalize_pure_lets
 
+(* The normal form of a closed argument is the same in every environment, so
+   it is shared by all the closures of equal arguments through the context's
+   [closed_args] table: this returns the table if [tm] is such an argument,
+   except for the trivial ones that are already their own normal forms. *)
+let closed_arg_table (cfg:Cfg.cfg) (tm:term) : ML (option Cfg.closed_arg_table) =
+  if not tm.closed_binder_free || not cfg.memoize_lazy then None else
+  match tm.n with
+  | Tm_constant _ | Tm_name _ | Tm_type _ | Tm_unknown -> None
+  | _ ->
+    match !cfg.closed_args with
+    | Some tab -> Some tab
+    | None ->
+      let tab = HashTable.create 64 in
+      cfg.closed_args := Some tab;
+      Some tab
+
+let closed_arg_entry_matches (cfg:Cfg.cfg) (e : Cfg.fsteps & list Env.delta_level & bool & term) : ML bool =
+  let steps, delta_level, normalize_pure_lets, _ = e in
+  (BU.physical_equality steps cfg.steps ||
+   (steps.weak = cfg.steps.weak && steps =? cfg.steps)) &&
+  delta_level =? cfg.delta_level &&
+  normalize_pure_lets =? cfg.normalize_pure_lets
+
+let read_closed_arg (cfg:Cfg.cfg) (tab:Cfg.closed_arg_table) (tm:term) : ML (option term) =
+  match HashTable.try_find tab tm with
+  | None -> None
+  | Some entries ->
+    match List.tryFind (closed_arg_entry_matches cfg) entries with
+    | Some (_, _, _, v) -> Some v
+    | None -> None
+
+let set_closed_arg (cfg:Cfg.cfg) (tab:Cfg.closed_arg_table) (tm:term) (v:term) : ML unit =
+  let entries =
+    match HashTable.try_find tab tm with
+    | None -> []
+    | Some entries -> List.filter (fun e -> not (closed_arg_entry_matches cfg e)) entries
+  in
+  HashTable.add tab tm ((cfg.steps, cfg.delta_level, cfg.normalize_pure_lets, v) :: entries)
 (* Whether caching the value of a definition [t] can save work, judged before
    evaluating it: not if [t] is already its own value, i.e. a literal, a
    variable, another name, a function or a type that needs no evaluation. *)
@@ -1524,7 +1565,7 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
                                    rebuild cfg env stack t'
                                  | _ -> norm cfg env stack t'
                             else rebuild cfg env stack t'
-                        | None -> norm cfg env (MemoLazy r::stack) t0
+                        | None -> norm cfg env (MemoLazy (r, None)::stack) t0
                    else norm cfg env stack t0 //Fixpoint steps are excluded; so don't take the recursive knot
             end
 
@@ -1599,7 +1640,7 @@ let rec norm : cfg -> env -> stack -> term -> ML term =
               log cfg  (fun () -> Format.print1 "\tShifted %s\n" (show c));
               norm cfg ((Some b, c, fresh_memo()) :: env) stack_rest body
 
-            | MemoLazy r :: stack ->
+            | MemoLazy (r, _) :: stack ->
               set_memo cfg r (env, t); //We intentionally do not memoize the strong normal form; only the WHNF
               log cfg  (fun () -> Format.print1 "\tSet memo %s\n" (show t));
               norm cfg env stack t
@@ -2914,7 +2955,7 @@ and rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
     match st with
     | Arg (c, aq, r) :: st ->
       resume_projector ((c, aq, r)::rev_cargs) projectee_memos st
-    | MemoLazy memo :: st ->
+    | MemoLazy (memo, _) :: st ->
       (* Once constructor arguments have appeared, these are thunks whose
          evaluation exposed the projectee (rather than just its head).
 
@@ -2992,7 +3033,7 @@ and rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
                 if not fix || cfg0.steps.zeta || cfg0.steps.zeta_full
                 then match read_memo cfg0 memo with
                      | Some (env, tm) -> norm cfg0 env stack tm
-                     | None -> norm cfg0 env (MemoLazy memo :: stack) tm
+                     | None -> norm cfg0 env (MemoLazy (memo, None) :: stack) tm
                 else norm cfg0 env stack tm
             in
             Some (match result with
@@ -3102,9 +3143,12 @@ and do_rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
           | _ -> mk (Tm_meta {tm=t; meta=m}) r in
         rebuild cfg env stack t
 
-      | MemoLazy r::stack ->
+      | MemoLazy (r, closed)::stack ->
         set_memo cfg r (env, t);
         log cfg  (fun () -> Format.print1 "\tSet memo %s\n" (show t));
+        (match closed with
+         | Some (tab, tm) -> set_closed_arg cfg tab tm t
+         | None -> ());
         rebuild cfg env stack t
 
       | MemoGlobal (tab, key, cfg)::stack ->
@@ -3198,8 +3242,23 @@ and do_rebuild (cfg:cfg) (env:env) (stack:stack) (t:term) : ML term =
             norm cfg env_arg stack tm
 
           | None ->
+          (* The argument of a reify is normalized differently, see [should_reify]. *)
+          let is_reify = (match t.n with Tm_constant (FC.Const_reify _) -> true | _ -> false) in
+          match (if is_reify then None else closed_arg_table cfg tm) with
+          | Some tab ->
+            (* A closed argument: share its normal form with the other
+               closures of equal arguments. *)
+            (match read_closed_arg cfg tab tm with
+             | Some a ->
+               log cfg (fun () -> Format.print2 "Closed argument hit: %s cached to %s\n" (show tm) (show a));
+               let t = S.extend_app t (a, aq) r in
+               rebuild cfg env_arg stack t
+             | None ->
+               let stack = MemoLazy (m, Some (tab, tm))::App(env, t, aq, r)::stack in
+               norm cfg env_arg stack tm)
+          | None ->
             (* Otherwise normalize the argument and memoize it. *)
-            let stack = MemoLazy m::App(env, t, aq, r)::stack in
+            let stack = MemoLazy (m, None)::App(env, t, aq, r)::stack in
             norm cfg env_arg stack tm
         )
 

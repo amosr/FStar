@@ -396,8 +396,15 @@ and syntax 'a = {
     (* A structural hash, computed eagerly by mk/mk_Comp from the hashes of
        the immediate subterms. See FStarC.Syntax.Syntax.hash_term'. Do not
        build or update syntax records directly: use mk/mk_Comp so that the
-       hash stays consistent with n. *)
-    hash_code:FStarC.Hash.hash_code
+       hash (and closed_binder_free, below) stays consistent with n. *)
+    hash_code:FStarC.Hash.hash_code;
+    (* Whether no bound variable (Tm_bvar or U_bvar) occurs in the node and it
+       binds none (but for an arrow, which then cannot use its binder), so
+       that it means the same in every environment binding them, e.g. in every
+       normalizer environment. Computed eagerly like
+       hash_code, and conservatively: see
+       FStarC.Syntax.Syntax.closed_binder_free_term'. *)
+    closed_binder_free:bool
 }
 and bv = {
     ppname:ident;  //programmer-provided name for pretty-printing

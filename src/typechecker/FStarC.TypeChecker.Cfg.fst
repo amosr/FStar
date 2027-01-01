@@ -549,6 +549,7 @@ let config_with_prim_step_set psteps s e : ML cfg =
       reifying = false;
       compat_memo_ignore_cfg = compat_memo_ignore_cfg;
       global_values = if may_unfold d steps then Some (mk_ref None) else None;
+      closed_args = mk_ref None;
    }
 
 let config' psteps s e : ML cfg =

@@ -420,6 +420,84 @@ let hash_comp' (c:comp') : H.hash_code =
   | Comp ct ->
     mix4 (hc 823) (hash_lid ct.effect_name) ct.result_typ.hash_code (hash_list ct.flags hash_flag)
 
+(* The [closed_binder_free] flag of a node, computed from the flags of its
+   immediate subterms: no Tm_bvar or U_bvar occurs in it, and it binds no
+   variables (but for an arrow, whose result then cannot use its binder), so
+   that it need not look under binders. This is conservative: a
+   uvar (its solution may be open), a lazy term, or a delayed substitution
+   other than a range update is not closed_binder_free either. *)
+let closed_binder_free_of (t:syntax 'a) : bool = t.closed_binder_free
+
+let rec closed_binder_free_all (l:list 'a) (f:(x:'a{x << l} -> bool)) : bool =
+  match l with
+  | [] -> true
+  | x::xs -> f x && closed_binder_free_all xs f
+
+let closed_binder_free_option (o:option 'a) (f:(x:'a{x << o} -> bool)) : bool =
+  match o with
+  | None -> true
+  | Some x -> f x
+
+let rec closed_binder_free_universe (u:universe) : bool =
+  match u with
+  | U_zero | U_name _ | U_unknown -> true
+  | U_succ u -> closed_binder_free_universe u
+  | U_max us -> closed_binder_free_all us (fun u -> closed_binder_free_universe u)
+  | U_bvar _ | U_unif _ -> false
+
+let closed_binder_free_binder (b:binder) : bool =
+  b.binder_bv.sort.closed_binder_free &&
+  (match b.binder_qual with BQ_Meta t -> t.closed_binder_free | _ -> true) &&
+  closed_binder_free_all b.binder_attrs closed_binder_free_of
+
+let closed_binder_free_ascription (a:ascription) : bool =
+  let tc, tacopt, _ = a in
+  (match tc with Inl t -> t.closed_binder_free | Inr c -> c.closed_binder_free) &&
+  closed_binder_free_option tacopt closed_binder_free_of
+
+let closed_binder_free_flag (f:cflag) : bool =
+  match f with
+  | SMTPAT p -> p.closed_binder_free
+  | DECREASES (Decreases_lex ts) -> closed_binder_free_all ts closed_binder_free_of
+  | DECREASES (Decreases_wf t0 t1) -> t0.closed_binder_free && t1.closed_binder_free
+
+let closed_binder_free_meta (m:metadata) : bool =
+  match m with
+  | Meta_pattern (ts, args) ->
+    closed_binder_free_all ts closed_binder_free_of &&
+    closed_binder_free_all args (fun args ->
+      closed_binder_free_all args (fun (t, _) -> t.closed_binder_free))
+  | Meta_named _ | Meta_labeled _ | Meta_desugared _ -> true
+  | Meta_monadic (_, t)
+  | Meta_monadic_lift (_, _, t) -> t.closed_binder_free
+
+let closed_binder_free_term' (t:term') : bool =
+  match t with
+  | Tm_bvar _ -> false
+  | Tm_name _ | Tm_fvar _ | Tm_constant _ | Tm_unknown -> true
+  | Tm_uinst (t, us) -> t.closed_binder_free && closed_binder_free_all us closed_binder_free_universe
+  | Tm_type u -> closed_binder_free_universe u
+  (* An arrow counts: no Tm_bvar in comp means it does not use its binder. *)
+  | Tm_arrow {b; comp} -> closed_binder_free_binder b && comp.closed_binder_free
+  | Tm_abs _ | Tm_refine _ | Tm_match _ | Tm_let _ -> false
+  | Tm_app {hd; arg=(t, _)} -> hd.closed_binder_free && t.closed_binder_free
+  | Tm_ascribed {tm; asc} -> tm.closed_binder_free && closed_binder_free_ascription asc
+  | Tm_uvar _ -> false
+  (* Only a delayed node that just sets a range: the hash code ignores the
+     substitution, so terms under different substitutions would be costly to
+     tell apart when they are used as keys. *)
+  | Tm_delayed {tm; substs} ->
+    tm.closed_binder_free && (match substs.subst_lists with [] | [[]] -> true | _ -> false)
+  | Tm_meta {tm; meta} -> tm.closed_binder_free && closed_binder_free_meta meta
+  | Tm_lazy _ -> false
+  | Tm_quoted (t, qi) ->
+    t.closed_binder_free && closed_binder_free_all (snd qi.antiquotations) closed_binder_free_of
+
+let closed_binder_free_comp' (c:comp') : bool =
+  match c with
+  | Comp ct ->
+    ct.result_typ.closed_binder_free && closed_binder_free_all ct.flags closed_binder_free_flag
+
 (*********************************************************************************)
 (* Syntax builders *)
 (*********************************************************************************)
@@ -429,12 +507,14 @@ let mk (t:term') r : term = {
     n=t;
     pos=r;
     hash_code=hash_term' t;
+    closed_binder_free=closed_binder_free_term' t;
 }
 
 private let mk_comp_ (c:comp') r : comp = {
     n=c;
     pos=r;
     hash_code=hash_comp' c;
+    closed_binder_free=closed_binder_free_comp' c;
 }
 
 let mk_lb (x, univs, eff, t, e, attrs, pos) = {
