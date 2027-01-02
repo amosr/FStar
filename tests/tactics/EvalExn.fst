@@ -50,6 +50,16 @@ let _ = assert True by (
   | Tv_Abs _ body -> guard (is_let body)
   | _ -> fail "expected a function")
 
+(* An unapplied [raise] is a value, not a raise. *)
+let tick () : Exn unit = ()
+
+let raise_later (b: bool) : Exn U32.t =
+  let r = (tick (); FStar.Exn.raise #U32.t) in
+  if b then r Overflow else 0ul
+
+let _ = assert True by (
+  guard (term_eq (strip (norm_term steps (`(raise_later false)))) (`0ul)))
+
 (* Without [eval_exn], the lets are kept. *)
 let _ = assert True by (
   guard (is_let (norm_term [delta; zeta; iota; primops] (`(sum [1ul; 2ul])))))
