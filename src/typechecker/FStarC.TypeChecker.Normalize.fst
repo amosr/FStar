@@ -1053,29 +1053,29 @@ let take_exn_value cfg (t:term) : ML exn_result =
     | _ -> pure, t
   in
   let pure, v = strip false t in
-  let hd, _ = U.head_and_args_full v in
+  if pure then ExnValue v else
+  let hd, args = U.head_and_args_full v in
   let hd = U.un_uinst (SS.compress hd) in
-  match hd.n with
-  | Tm_fvar fv when fv_eq_lid fv PC.exn_raise_lid || fv_eq_lid fv (PC.failwith_lid ()) ->
+  match (SS.compress v).n, hd.n, args with
+  | _, Tm_fvar fv, [(_, Q_Explicit)]
+  | _, Tm_fvar fv, [(_, Q_Implicit); (_, Q_Explicit)]
+    when fv_eq_lid fv PC.exn_raise_lid || fv_eq_lid fv (PC.failwith_lid ()) ->
     ExnRaise t
-  | _ when pure -> ExnValue v
-  | _ ->
-    match (SS.compress v).n, hd.n with
-    | Tm_constant _, _ | Tm_abs _, _ | Tm_name _, _ | Tm_type _, _ | Tm_arrow _, _
-    | Tm_refine _, _ | Tm_quoted _, _ | Tm_lazy _, _ ->
-      ExnValue v
-    | Tm_app _, Tm_fvar {fv_qual=Some Data_ctor}
-    | Tm_app _, Tm_fvar {fv_qual=Some (Record_ctor _)} ->
-      ExnValue v
-    | Tm_fvar fv, _
-    | Tm_uinst _, Tm_fvar fv ->
-      begin match Env.lookup_qname cfg.tcenv (S.lid_of_fv fv) with
-      | Some (Inr ({sigel = Sig_let {lbs=(_, lbs)}}, _), _)
-        when not (lbs |> List.for_all (fun lb -> U.is_pure_or_ghost_effect lb.lbeff)) ->
-        ExnStuck
-      | _ -> ExnValue v
-      end
-    | _ -> ExnStuck
+  | Tm_constant _, _, _ | Tm_abs _, _, _ | Tm_name _, _, _ | Tm_type _, _, _ | Tm_arrow _, _, _
+  | Tm_refine _, _, _ | Tm_quoted _, _, _ | Tm_lazy _, _, _ ->
+    ExnValue v
+  | Tm_app _, Tm_fvar {fv_qual=Some Data_ctor}, _
+  | Tm_app _, Tm_fvar {fv_qual=Some (Record_ctor _)}, _ ->
+    ExnValue v
+  | Tm_fvar fv, _, _
+  | Tm_uinst _, Tm_fvar fv, _ ->
+    begin match Env.lookup_qname cfg.tcenv (S.lid_of_fv fv) with
+    | Some (Inr ({sigel = Sig_let {lbs=(_, lbs)}}, _), _)
+      when not (lbs |> List.for_all (fun lb -> U.is_pure_or_ghost_effect lb.lbeff)) ->
+      ExnStuck
+    | _ -> ExnValue v
+    end
+  | _ -> ExnStuck
 
 // GM: What is this meant to decide?
 let rec maybe_weakly_reduced tm :  ML bool =
